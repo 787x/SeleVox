@@ -40,6 +40,8 @@
             <ComboBox x:Name="OcrActionChoice" Height="32" Margin="0,0,0,8">
                 <ComboBoxItem Content="仅显示结果"/><ComboBoxItem Content="自动朗读"/><ComboBoxItem Content="自动问 AI"/>
             </ComboBox>
+            <CheckBox x:Name="CopyOcrResult" Content="复制 OCR 结果" Margin="0,0,0,6"/>
+            <CheckBox x:Name="CopyOcrAiAnswer" Content="复制问 AI 结果" Margin="0,0,0,6" Visibility="Collapsed"/>
             <CheckBox x:Name="OcrLlmConsent" Content="允许 OCR 自动向当前 LLM 提交文字（独立授权）" Click="OcrLlmConsent_Click"/>
             <TextBlock x:Name="OcrActionStatus" TextWrapping="Wrap" Margin="0,6,0,16"/>
             <TextBlock Text="TTS Provider" Margin="0,0,0,6"/>

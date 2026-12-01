@@ -29,7 +29,12 @@ public sealed class QuestionSession(
     public Task AskAsync(string text, Settings settings, string key, bool isAutomatic = false)
         => AskAsync(text, settings, key, isAutomatic ? QuestionSource.MouseAutomatic : QuestionSource.Manual);
 
-    public async Task AskAsync(string text, Settings settings, string key, QuestionSource origin)
+    public Task AskAsync(string text, Settings settings, string key, QuestionSource origin)
+        => AskAsync(text, settings, key, origin, null);
+
+    // The recipient rechecks request ownership if it dispatches the answer to another thread.
+    public async Task AskAsync(string text, Settings settings, string key, QuestionSource origin,
+        Action<string, Func<bool>>? answerReady)
     {
         if (!AllowsSource(settings, origin)) return;
         ChatCompletionClient.Validate(text, settings, key); // Invalid actions leave the current task/audio intact.
@@ -50,6 +55,10 @@ public sealed class QuestionSession(
         using var voiceCancellation = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
         var sentences = new AnswerSentenceBuffer();
         string? speechError = null;
+        bool IsCurrent()
+        {
+            lock (sync) return !disposed && id == generation;
+        }
         void Enqueue(string sentence)
         {
             if (voiceCancellation.IsCancellationRequested) { request.Token.ThrowIfCancellationRequested(); return; }
@@ -101,6 +110,7 @@ public sealed class QuestionSession(
                     throw new UserFeedbackException("AI 返回空回答或回答过长。");
                 answerComplete = true;
             }
+            answerReady?.Invoke(complete, IsCurrent);
             if (incremental)
             {
                 foreach (var sentence in sentences.Append("", true)) Enqueue(sentence);

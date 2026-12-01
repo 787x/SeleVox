@@ -342,7 +342,7 @@ public partial class App : System.Windows.Application
     }
     private void AskAi(string text) => AskAi(text, QuestionSource.Manual);
     private void AskAi(string text, bool automatic) => AskAi(text, automatic ? QuestionSource.MouseAutomatic : QuestionSource.Manual);
-    private void AskAi(string text, QuestionSource source)
+    private void AskAi(string text, QuestionSource source, Action<string, Func<bool>>? answerReady = null)
     {
         if (exiting) return;
         if (source == QuestionSource.Manual) InvalidateMouseSelection();
@@ -357,7 +357,7 @@ public partial class App : System.Windows.Application
             if (source != QuestionSource.OcrAutomatic) InvalidateOcrFollowUp();
             InvalidateSelectionAction();
             if (source != QuestionSource.Manual) InvalidateMouseSelection();
-            var task = questionSession!.AskAsync(text, settings, key!, source);
+            var task = questionSession!.AskAsync(text, settings, key!, source, answerReady);
             started = true;
             if (aiAnswer is null)
             {
@@ -469,7 +469,7 @@ public partial class App : System.Windows.Application
     private async Task RunOcrFollowUpAsync(CapturedText result, OcrFollowUp followUp, long epoch, CancellationToken token)
     {
         var snapshot = followUp.Snapshot;
-        if (snapshot.OcrAction == OcrCompletionAction.ShowResult) return;
+        if (snapshot.OcrAction == OcrCompletionAction.ShowResult && !snapshot.CopyOcrResult) return;
         bool Current() => !exiting && epoch == ocrEpoch && !token.IsCancellationRequested && OnlyLlmAutoReadChanged(snapshot, settings);
         try
         {
@@ -479,13 +479,26 @@ public partial class App : System.Windows.Application
                     ocrResult?.RefreshProviderNotice("OCR 启动后设置已改变，未执行自动动作；请手动操作或重新框选。 ");
                 return;
             }
+            if (snapshot.CopyOcrResult) CopyOcrText(result.Text, "已复制 OCR 结果。");
             await followUp.RunAsync(result, Current,
                 (text, options, cancellation) => Task.Run(() => SpeechAudio.PrecheckAutomatic(text, options), cancellation),
                 (text, options, cancellation) =>
                 {
                     InvalidateSelectionAction(); questionSession?.Cancel();
                     _ = reading!.ReadAsync(_ => Task.FromResult(text), options, isAutomatic: true, cancellation: cancellation);
-                }, text => AskAi(text, QuestionSource.OcrAutomatic));
+                }, text => AskAi(text, QuestionSource.OcrAutomatic, snapshot.CopyOcrAiAnswer
+                    ? (answer, requestCurrent) =>
+                    {
+                        _ = Dispatcher.InvokeAsync(() =>
+                        {
+                            if (!Current() || !requestCurrent()) return;
+                            var clipboardText = snapshot.CopyOcrResult
+                                ? text + Environment.NewLine + Environment.NewLine + answer
+                                : answer;
+                            CopyOcrText(clipboardText, snapshot.CopyOcrResult ? "已复制 OCR 文字和 AI 回答。" : "已复制 AI 回答。");
+                        });
+                    }
+                    : null));
             if (!Current() && !exiting && epoch == ocrEpoch && !token.IsCancellationRequested)
                 ocrResult?.RefreshProviderNotice("OCR 启动后设置已改变，未执行自动动作；请手动操作或重新框选。 ");
         }
@@ -497,6 +510,15 @@ public partial class App : System.Windows.Application
             ocrResult?.RefreshProviderNotice(message + " "); settingsWindow?.SetNotice(message); Notify(message);
         }
     }
+    private void CopyOcrText(string text, string successNotice)
+    {
+        var message = successNotice;
+        try { Clipboard.SetText(text); }
+        catch (System.Runtime.InteropServices.ExternalException) { message = "剪贴板正被占用或不可用，请手动复制。"; }
+        ocrResult?.RefreshProviderNotice(message + " ");
+        settingsWindow?.SetNotice(message);
+    }
+
     internal static void PresentOcrResult(OcrResultWindow result, AiAnswerWindow? answer, CapturedText text)
     {
         // ShowActivated=false preserves focus, but Show still raises a restored window in z-order.

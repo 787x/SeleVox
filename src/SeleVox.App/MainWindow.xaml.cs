@@ -46,6 +46,10 @@ public partial class MainWindow : Window
         InitializeOcrSettings(settings);
         OcrLanguageChoice.SelectedIndex = (int)settings.OcrLanguage;
         OcrActionChoice.SelectedIndex = (int)settings.OcrAction;
+        CopyOcrResult.IsChecked = settings.CopyOcrResult;
+        CopyOcrAiAnswer.IsChecked = settings.CopyOcrAiAnswer;
+        OcrActionChoice.SelectionChanged += (_, _) => RefreshOcrCopyOptions();
+        RefreshOcrCopyOptions();
         Region.Text = settings.AzureRegion;
         if (settings.AzureVoice is { } cloudVoice)
         {
@@ -78,6 +82,10 @@ public partial class MainWindow : Window
         _ = RefreshOutputsAsync(settings.OutputDeviceIds ?? [Settings.DefaultOutput]);
         InitializeVirtualMicrophone(settings);
     }
+    private void RefreshOcrCopyOptions() =>
+        CopyOcrAiAnswer.Visibility = OcrActionChoice.SelectedIndex == (int)OcrCompletionAction.AskAi
+            ? Visibility.Visible : Visibility.Collapsed;
+
     public void SetNotice(string message) => Notice.Text = message;
     public void SetStatus(Status status) { StatusText.Text = status.Message; if (status.State != ReadingState.Idle) virtualTest?.Cancel(); }
     public void SetAutomaticStatus(string message) => AutomaticStatus.Text = message;
@@ -184,6 +192,8 @@ public partial class MainWindow : Window
             VirtualMicrophoneEnabled = VirtualMicEnabled.IsChecked == true, VirtualMicrophone = virtualRoute,
             StartWithWindows = AutoStart.IsChecked == true, OcrLanguage = (OcrLanguage)OcrLanguageChoice.SelectedIndex,
             OcrAction = (OcrCompletionAction)OcrActionChoice.SelectedIndex,
+            CopyOcrResult = CopyOcrResult.IsChecked == true,
+            CopyOcrAiAnswer = CopyOcrAiAnswer.IsChecked == true,
             AllowOcrLlm = savedSettings.AllowOcrLlm && llmAddress == Settings.NormalizeServiceUrl(savedSettings.LlmBaseUrl),
             OcrLlmAuthorizedBaseUrl = llmAddress == Settings.NormalizeServiceUrl(savedSettings.LlmBaseUrl) ? savedSettings.OcrLlmAuthorizedBaseUrl : null,
             LlmBaseUrl = llmAddress, LlmModel = LlmModel.Text.Trim(), LlmSystemPrompt = LlmSystemPrompt.Text,

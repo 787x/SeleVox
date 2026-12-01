@@ -43,7 +43,21 @@ public sealed class Pr32WindowTests
             var running = session.AskAsync("fixture", ChatCompletionTests.Options, "fixture-key"); var before = stop;
             var model = (TextBox)main.FindName("LlmModel"); model.Text = "unsaved-model";
             var prompt = (TextBox)main.FindName("LlmSystemPrompt"); prompt.Text = "unsaved prompt";
-            var ocr = (ComboBox)main.FindName("OcrActionChoice"); ocr.SelectedIndex = (int)OcrCompletionAction.AskAi;
+            var ocr = (ComboBox)main.FindName("OcrActionChoice");
+            var copyOcr = (CheckBox)main.FindName("CopyOcrResult");
+            var copyAnswer = (CheckBox)main.FindName("CopyOcrAiAnswer");
+            Assert.False(copyOcr.IsChecked);
+            Assert.False(copyAnswer.IsChecked);
+            Assert.Equal(Visibility.Collapsed, copyAnswer.Visibility);
+            copyOcr.IsChecked = true;
+            ocr.SelectedIndex = (int)OcrCompletionAction.AskAi;
+            Assert.Equal(Visibility.Visible, copyAnswer.Visibility);
+            copyAnswer.IsChecked = true;
+            ocr.SelectedIndex = (int)OcrCompletionAction.Read;
+            Assert.Equal(Visibility.Visible, copyOcr.Visibility);
+            Assert.Equal(Visibility.Collapsed, copyAnswer.Visibility);
+            ocr.SelectedIndex = (int)OcrCompletionAction.AskAi;
+            Assert.True(copyAnswer.IsChecked);
             var streaming = (CheckBox)main.FindName("LlmStreaming"); streaming.IsChecked = false;
             var quick = AiWindowTests.Descendants<CheckBox>(answer).Single(c => Equals(c.Content, "自动朗读 AI 回答"));
             var startup = (CheckBox)main.FindName("AutoStart"); startup.IsChecked = true;
@@ -77,6 +91,8 @@ public sealed class Pr32WindowTests
             AiWindowTests.Descendants<Button>(main).Single(b => Equals(b.Content, "保存设置")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Assert.False(saved.LlmAutoRead); Assert.Equal("unsaved-model", saved.LlmModel); Assert.Equal("unsaved prompt", saved.LlmSystemPrompt);
             Assert.False(saved.LlmStreaming); Assert.Equal(OcrCompletionAction.AskAi, saved.OcrAction);
+            Assert.True(store.Load().Settings.CopyOcrResult);
+            Assert.True(store.Load().Settings.CopyOcrAiAnswer);
             answer.ShowAnswer(); OcrDesktopTests.RenderIfRequested(answer, "pr32-answer");
             main.Show(); OcrDesktopTests.RenderIfRequested(main, "pr32-settings");
         }

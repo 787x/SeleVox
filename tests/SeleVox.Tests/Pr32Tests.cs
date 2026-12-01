@@ -13,6 +13,7 @@ public sealed class Pr32Tests
     {
         var old = JsonSerializer.Deserialize<Settings>("{}")!;
         Assert.Equal(OcrCompletionAction.ShowResult, old.OcrAction); Assert.False(old.AllowsOcrLlm);
+        Assert.False(old.CopyOcrResult); Assert.False(old.CopyOcrAiAnswer);
         var s = OcrOptions;
         Assert.True(s.AllowsOcrLlm); Assert.False(s.AutoAsk);
         Assert.True((s with { LlmBaseUrl = s.LlmBaseUrl + "/" }).AllowsOcrLlm);
@@ -92,12 +93,34 @@ public sealed class Pr32Tests
     [Theory] [InlineData(false)] [InlineData(true)]
     public async Task OcrQuestionStopAndSourceSpecificCancellationBlockLateSpeech(bool stop)
     {
-        var complete = new TaskCompletionSource<string>(); var reads = 0; CancellationToken token = default;
+        var complete = new TaskCompletionSource<string>(); var reads = 0; var copies = 0; CancellationToken token = default;
         using var session = new QuestionSession((_, _, _, _, t) => { token = t; return complete.Task; }, (_, _) => { ++reads; return Task.CompletedTask; }, () => { });
-        var running = session.AskAsync("fixture", OcrOptions, "fixture-key", QuestionSource.OcrAutomatic);
+        var running = session.AskAsync("fixture", OcrOptions, "fixture-key", QuestionSource.OcrAutomatic, (_, _) => ++copies);
         session.CancelMouseAutomatic(); Assert.False(token.IsCancellationRequested);
         if (stop) session.Cancel(); else session.CancelOcr();
         Assert.True(token.IsCancellationRequested); complete.SetResult("late"); await running; Assert.Equal(0, reads);
+        Assert.Equal(0, copies);
+    }
+
+    [Fact] public async Task OcrFinalAnswerIsAvailableBeforePlaybackCompletes()
+    {
+        var complete = new TaskCompletionSource<string>();
+        var playback = new TaskCompletionSource();
+        var notification = new TaskCompletionSource<(string Answer, Func<bool> IsCurrent)>();
+        using var session = new QuestionSession((_, _, _, delta, _) => { delta("partial"); return complete.Task; },
+            (_, _) => playback.Task, () => { });
+        var running = session.AskAsync("fixture", OcrOptions with { LlmAutoRead = true, LlmReadingStrategy = AnswerReadingStrategy.Complete },
+            "fixture-key", QuestionSource.OcrAutomatic, (answer, current) => notification.SetResult((answer, current)));
+        Assert.False(notification.Task.IsCompleted);
+        complete.SetResult("complete answer");
+        var ready = await notification.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("complete answer", ready.Answer);
+        Assert.True(ready.IsCurrent());
+        Assert.False(running.IsCompleted);
+        playback.SetResult();
+        await running;
+        session.CancelOcr();
+        Assert.False(ready.IsCurrent());
     }
     [Fact] public void QuickSettingComparisonRejectsAnyOtherBusinessChange()
     {
