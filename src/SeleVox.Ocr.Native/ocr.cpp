@@ -34,6 +34,7 @@ struct Engine {
 std::mutex registry_lock;
 std::unordered_map<ocr_handle, std::shared_ptr<Engine>> engines;
 ocr_handle next_handle = 1;
+std::once_flag log_once;
 std::once_flag backend_once;
 thread_local bool vram_error = false;
 constexpr int batch_size = 512;
@@ -84,12 +85,32 @@ bool metadata_equals(const gguf_context *metadata, const char *key, const char *
         std::strcmp(gguf_get_val_str(metadata, index), expected) == 0;
 }
 
+ocr_status cuda_status(cudaError_t status) {
+    switch (status) {
+    case cudaSuccess: return OCR_OK;
+    case cudaErrorNoDevice: case cudaErrorDevicesUnavailable: return OCR_CUDA_UNAVAILABLE;
+    case cudaErrorMemoryAllocation: return OCR_VRAM;
+    default: return OCR_CUDA_INITIALIZATION;
+    }
+}
+
+ocr_status check_cuda_device() {
+    int count = 0;
+    const auto enumerated = cuda_status(cudaGetDeviceCount(&count));
+    if (enumerated != OCR_OK) return enumerated;
+    if (!count) return OCR_CUDA_UNAVAILABLE;
+    const auto selected = cuda_status(cudaSetDevice(0));
+    if (selected != OCR_OK) return selected;
+    // Query the device through the driver even when device enumeration is cached.
+    size_t free_bytes = 0, total_bytes = 0;
+    return cuda_status(cudaMemGetInfo(&free_bytes, &total_bytes));
+}
+
 ocr_status load(const ocr_options &options, Engine &engine, uint32_t context_tokens) {
-    std::call_once(backend_once, [] {
+    std::call_once(log_once, [] {
         ggml_log_set(log_backend, nullptr);
         llama_log_set(log_backend, nullptr);
         mtmd_helper_log_set(log_backend, nullptr);
-        llama_backend_init();
     });
 
     const gguf_init_params metadata_only{true, nullptr};
@@ -102,13 +123,12 @@ ocr_status load(const ocr_options &options, Engine &engine, uint32_t context_tok
         !metadata_equals(metadata.get(), "clip.projector_type", "qwen3vl_merger")) return OCR_MMPROJ;
     metadata.reset();
 
-    int device_count = 0;
-    if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count < 1) return OCR_CUDA_UNAVAILABLE;
+    const auto available = check_cuda_device();
+    if (available != OCR_OK) return available;
+    std::call_once(backend_once, llama_backend_init);
+
     auto device = ggml_backend_dev_by_name("CUDA0");
-    if (!device) return OCR_CUDA_UNAVAILABLE;
-    const auto cuda_status = cudaSetDevice(0);
-    if (cuda_status == cudaErrorMemoryAllocation) return OCR_VRAM;
-    if (cuda_status != cudaSuccess) return OCR_CUDA_UNAVAILABLE;
+    if (!device) return OCR_CUDA_INITIALIZATION;
 
     ggml_backend_dev_t devices[]{device, nullptr};
     auto model_params = llama_model_default_params();
@@ -250,6 +270,8 @@ ocr_status ocr_recognize(ocr_handle handle, const ocr_image *image, char **out) 
         }
 
         const auto status = guarded([&]() -> ocr_status {
+            const auto available = check_cuda_device();
+            if (available != OCR_OK) return available;
             std::string text;
             const auto recognized = guarded([&] { return recognize(*engine, *image, text); });
             // Drain pending decode work before committing, including after errors.
@@ -322,6 +344,7 @@ const char *ocr_error_message(ocr_status status) {
     case OCR_BUSY: return "OCR recognition is already active";
     case OCR_LIMIT: return "OCR exceeded its context or generation budget";
     case OCR_HOST_MEMORY: return "Host memory allocation failed";
+    case OCR_CUDA_INITIALIZATION: return "CUDA driver or device context initialization failed";
     default: return "Unknown OCR status";
     }
 }

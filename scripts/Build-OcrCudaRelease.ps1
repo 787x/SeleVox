@@ -76,10 +76,11 @@ $configuration | ForEach-Object { Write-Host $_ }
 if (!($configuration -match 'Using CMAKE_CUDA_ARCHITECTURES=86;89;120a CMAKE_CUDA_ARCHITECTURES_NATIVE=')) {
     throw 'Unexpected effective GGML CUDA architectures'
 }
-cmake --build $build --parallel $Jobs --target selevox_ocr_test
+cmake --build $build --parallel $Jobs --target selevox_ocr_test selevox_ocr_worker_fixture
 Copy-Item -LiteralPath (Join-Path $llamaSource 'LICENSE') -Destination (Join-Path $stage 'llama.cpp-LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $repo 'docs/OcrCuda-NOTICE.txt') -Destination (Join-Path $stage 'NOTICE.txt')
 Copy-Item -LiteralPath (Join-Path $build 'bin/selevox_ocr.dll') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $build 'bin/selevox_ocr_worker.exe') -Destination $stage
 foreach ($name in @('cublas64_13.dll', 'cublasLt64_13.dll')) {
     $files = @(Get-ChildItem -LiteralPath $toolkit -Recurse -File -Filter $name)
     if ($files.Count -ne 1) { throw "Expected one toolkit copy of $name" }
@@ -94,13 +95,14 @@ try {
     $buildPath = $env:Path
     $env:Path = "$env:SystemRoot/System32"
     & (Join-Path $stage 'selevox_ocr_test.exe') --self-test
+    & (Join-Path $PSScriptRoot 'Test-OcrCudaWorker.ps1') -Directory $stage
 } finally {
     $env:Path = $buildPath
     Remove-Item -LiteralPath (Join-Path $stage 'selevox_ocr_test.exe')
 }
 $dlls = @(Get-ChildItem -LiteralPath $stage -Filter '*.dll' -File)
 $names = $dlls.Name
-foreach ($dll in $dlls) {
+foreach ($dll in ($dlls + (Get-Item -LiteralPath (Join-Path $stage 'selevox_ocr_worker.exe')))) {
     $report = dumpbin.exe /dependents $dll.FullName | Out-String
     Write-Host $report
     $imports = [regex]::Matches($report, '(?im)^\s+([\w.-]+\.dll)\s*$') | ForEach-Object { $_.Groups[1].Value }
@@ -122,7 +124,7 @@ foreach ($file in Get-ChildItem -LiteralPath $stage -File | Sort-Object Name) {
     Write-Host "$($files[$file.Name])  $($file.Name)  $($file.Length) bytes  $($file.VersionInfo.FileVersion)"
 }
 $commit = git -C $repo rev-parse HEAD
-@{ commit = $commit; llama = $llama; cuda = '13.4.1'; architectures = $architectures; abi = 1; files = $files } |
+@{ commit = $commit; llama = $llama; cuda = '13.4.1'; architectures = $architectures; abi = 1; workerProtocol = 1; files = $files } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $stage 'runtime.json')
 & (Join-Path $PSScriptRoot 'Test-OcrCudaRelease.ps1') -Directory $stage -ExpectedCommit $commit
 Write-Host "Native build and validation elapsed: $($timer.Elapsed)"

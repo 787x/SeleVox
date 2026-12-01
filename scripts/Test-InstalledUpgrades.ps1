@@ -149,11 +149,13 @@ public static class SeleVoxUpgradeAcl {
     $ocr = Join-Path $target 'OcrCuda'
     if (Test-Path -LiteralPath $ocr) { throw 'Legacy fixture unexpectedly contains OcrCuda' }
     New-Item -ItemType Directory -Path $ocr | Out-Null
-    $collision = Join-Path $ocr 'selevox_ocr.dll'
-    [IO.File]::WriteAllText($collision, 'Unmanaged collision marker')
-    Invoke-Setup 'v0.0.3-rc.1' 'collides with an unmanaged file'
-    if ([IO.File]::ReadAllText($collision) -cne 'Unmanaged collision marker') { throw 'Setup overwrote an unmanaged OCR file' }
-    Remove-Item -LiteralPath $collision
+    foreach ($name in @('selevox_ocr.dll', 'selevox_ocr_worker.exe')) {
+        $collision = Join-Path $ocr $name
+        [IO.File]::WriteAllText($collision, 'Unmanaged collision marker')
+        Invoke-Setup 'v0.0.3-rc.1' 'collides with an unmanaged file'
+        if ([IO.File]::ReadAllText($collision) -cne 'Unmanaged collision marker') { throw 'Setup overwrote an unmanaged OCR file' }
+        Remove-Item -LiteralPath $collision
+    }
     # Failure injected only into a separate CI fixture definition, after payload copy.
     $failed = $false
     try { Invoke-Setup 'v0.0.3-rc.1' '' 'Fail' } catch { $failed = $true }
@@ -165,12 +167,15 @@ public static class SeleVoxUpgradeAcl {
     & (Join-Path $PSScriptRoot 'Test-Publish.ps1') -PublishDirectory $target
     Remove-Item -LiteralPath (Join-Path $ocr 'vcruntime140_1.dll')
     [IO.File]::WriteAllText((Join-Path $ocr 'selevox_ocr.dll'), 'Damaged managed component')
+    [IO.File]::WriteAllText((Join-Path $ocr 'selevox_ocr_worker.exe'), 'Damaged managed component')
     $unknownOcrFile = Join-Path $ocr 'user-owned.txt'
     [IO.File]::WriteAllText($unknownOcrFile, 'user-owned-keep')
     Invoke-Setup 'v0.0.3-rc.1'
     Assert-Installed 'v0.0.3-rc.1'
     Uninstall
-    if (Test-Path -LiteralPath (Join-Path $ocr 'selevox_ocr.dll')) { throw 'Uninstall left the managed OCR DLL' }
+    foreach ($name in @('selevox_ocr.dll', 'selevox_ocr_worker.exe')) {
+        if (Test-Path -LiteralPath (Join-Path $ocr $name)) { throw 'Uninstall left a managed OCR component' }
+    }
     if ([IO.File]::ReadAllText($unknownOcrFile) -cne 'user-owned-keep') { throw 'Uninstall removed an unknown OCR directory file' }
     if ((Tree-Hashes $external | ConvertTo-Json -Compress) -cne $externalSnapshot) { throw 'Upgrade or uninstall changed external model files' }
     if ([IO.File]::ReadAllText((Join-Path $target 'user-owned.txt')) -cne 'user-owned-keep') { throw 'Uninstall removed unknown file after upgrade' }

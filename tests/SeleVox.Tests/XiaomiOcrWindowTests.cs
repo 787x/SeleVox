@@ -125,6 +125,15 @@ public sealed class XiaomiOcrWindowTests
             {
                 var error = await Assert.ThrowsAsync<UserFeedbackException>(() => runtime.RecognizeAsync(mixed, new(bf16, projector), default));
                 Assert.Contains("CUDA 不可用", error.Message);
+                // Only new worker processes see the restored device visibility.
+                Environment.SetEnvironmentVariable("CUDA_VISIBLE_DEVICES", null);
+                try
+                {
+                    await runtime.TestAsync(new(bf16, projector), default);
+                    Assert.False(string.IsNullOrWhiteSpace(
+                        (await runtime.RecognizeAsync(mixed, new(bf16, projector), default)).Text));
+                }
+                finally { Environment.SetEnvironmentVariable("CUDA_VISIBLE_DEVICES", "-1"); }
                 return;
             }
             var missing = await Assert.ThrowsAsync<UserFeedbackException>(() => runtime.RecognizeAsync(mixed, new(bf16, projector + ".missing.gguf"), default));

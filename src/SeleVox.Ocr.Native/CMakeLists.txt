@@ -35,12 +35,27 @@ endfunction()
 add_library(selevox_ocr SHARED ocr.cpp)
 configure_ocr_runtime(selevox_ocr)
 
+add_executable(selevox_ocr_worker worker.cpp)
+target_compile_definitions(selevox_ocr_worker PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+add_dependencies(selevox_ocr_worker selevox_ocr)
+
 add_executable(selevox_ocr_test runner.cpp)
 target_compile_definitions(selevox_ocr_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(selevox_ocr_test PRIVATE selevox_ocr windowscodecs ole32)
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME ocr_abi COMMAND selevox_ocr_test --self-test)
+
+    add_library(selevox_ocr_fixture SHARED ../../tests/SeleVox.Tests/OcrWorkerFixture.cpp)
+    target_compile_definitions(selevox_ocr_fixture PRIVATE SELEVOX_OCR_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
+    set_target_properties(selevox_ocr_fixture PROPERTIES OUTPUT_NAME selevox_ocr
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/worker-fixture"
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/worker-fixture")
+    add_executable(selevox_ocr_worker_fixture worker.cpp)
+    target_compile_definitions(selevox_ocr_worker_fixture PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN SELEVOX_OCR_WORKER_FIXTURE)
+    set_target_properties(selevox_ocr_worker_fixture PROPERTIES OUTPUT_NAME selevox_ocr_worker
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/worker-fixture")
+    add_dependencies(selevox_ocr_worker_fixture selevox_ocr_worker selevox_ocr_fixture)
 
     # Compile the same ABI implementation with a private synchronization point.
     # The shipping DLL has no test hook.

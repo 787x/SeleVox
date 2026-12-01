@@ -9,12 +9,13 @@ $pinned = @{
     'vcruntime140.dll' = 'D1F4225DF2CD877DBF130D5668A021DCE3F94118455FF5EC952061C30AFC9CE7'
     'vcruntime140_1.dll' = 'A7146C08F89FE5B04541AB507CDB59FF7B44534D4BA3C668A426C6450A03434E'
 }
-$required = @($pinned.Keys) + @('selevox_ocr.dll', 'NOTICE.txt', 'llama.cpp-LICENSE.txt', 'libcublas-LICENSE.txt', 'cuda_cudart-LICENSE.txt')
+$required = @($pinned.Keys) + @('selevox_ocr.dll', 'selevox_ocr_worker.exe', 'NOTICE.txt', 'llama.cpp-LICENSE.txt', 'libcublas-LICENSE.txt', 'cuda_cudart-LICENSE.txt')
 if ((Get-Item -LiteralPath $Directory).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'OcrCuda must be an ordinary directory' }
 $manifest = Get-Content -LiteralPath (Join-Path $Directory 'runtime.json') -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.commit -notmatch '^[a-f0-9]{40}$' -or ($ExpectedCommit -and $manifest.commit -cne $ExpectedCommit) -or
     $manifest.llama -cne '873e5d8e39feb34a376e0efd01bf3f665dfffeb5' -or $manifest.cuda -cne '13.4.1' -or
-    $manifest.architectures -cne '86;89;120' -or $manifest.abi -ne 1) { throw 'OCR runtime provenance or version mismatch' }
+    $manifest.architectures -cne '86;89;120' -or $manifest.abi -ne 1 -or
+    $manifest['workerProtocol'] -ne 1) { throw 'OCR runtime provenance or version mismatch' }
 if ($manifest.files.Count -ne $required.Count) { throw 'Unexpected OCR runtime manifest entries' }
 foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -25,7 +26,8 @@ foreach ($name in $required) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
         throw "Missing or empty OCR runtime file: $name"
     }
-    if ($name.EndsWith('.dll')) {
+    $isDll = $name.EndsWith('.dll')
+    if ($isDll -or $name.EndsWith('.exe')) {
         $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
         try {
             if ($reader.BaseStream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid OCR PE: $name" }
@@ -33,9 +35,10 @@ foreach ($name in $required) {
             $offset = $reader.ReadUInt32()
             if ($offset -lt 64 -or $offset -gt $reader.BaseStream.Length - 24) { throw "Invalid OCR PE: $name" }
             $reader.BaseStream.Position = $offset
-            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "OCR DLL is not x64: $name" }
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "OCR PE is not x64: $name" }
             $reader.BaseStream.Position = $offset + 22
-            if (!($reader.ReadUInt16() -band 0x2000)) { throw "OCR PE is not a DLL: $name" }
+            $flags = $reader.ReadUInt16()
+            if (!($flags -band 2) -or [bool]($flags -band 0x2000) -ne $isDll) { throw "Wrong OCR PE type: $name" }
         } finally { $reader.Dispose() }
     }
     $hash = (Get-FileHash -LiteralPath $path).Hash
