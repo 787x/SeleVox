@@ -35,6 +35,7 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
     internal Task TestAsync(OcrModels models, CancellationToken token) => RunAsync(async ct =>
     {
         var alreadyLoaded = loaded == models;
+        var exit = OcrWorkerExit.Clean;
         try
         {
             using var image = new Bitmap(640, 128, PixelFormat.Format24bppRgb);
@@ -47,9 +48,18 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
             var result = await RecognizeCoreAsync(image, models, ct).ConfigureAwait(false);
             if (!string.Equals(string.Concat(result.Text.Where(c => !char.IsWhiteSpace(c))), "SeleVoxOCR123", StringComparison.OrdinalIgnoreCase))
                 throw new UserFeedbackException("模型未正确识别测试图片，请核对语言模型与 mmproj 是否配对。");
-            return true;
         }
-        finally { if (!alreadyLoaded && loaded == models) await ReleaseAsync().ConfigureAwait(false); }
+        finally
+        {
+            if (!alreadyLoaded && loaded == models)
+                exit = await ReleaseAsync().ConfigureAwait(false);
+        }
+        ct.ThrowIfCancellationRequested();
+        if (exit == OcrWorkerExit.Abnormal)
+            throw new UserFeedbackException("Xiaomi OCR Worker 在释放测试模型时异常退出，请重试。");
+        if (exit == OcrWorkerExit.Forced)
+            throw new UserFeedbackException("Xiaomi OCR Worker 释放测试模型超时，已强制关闭，请重试。");
+        return true;
     }, token);
 
     internal async Task RetireAsync(OcrModels? keep)
@@ -133,13 +143,15 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
         }
     }
 
-    private async Task ReleaseAsync(bool graceful = true)
+    private async Task<OcrWorkerExit> ReleaseAsync(bool graceful = true)
     {
         loaded = null;
-        if (worker is null) return;
-        if (!await worker.StopAsync(graceful).ConfigureAwait(false))
+        if (worker is null) return OcrWorkerExit.Clean;
+        var exit = await worker.StopAsync(graceful).ConfigureAwait(false);
+        if (exit == OcrWorkerExit.Pending)
             throw new UserFeedbackException("Xiaomi OCR Worker 尚未退出，请稍后重试。");
         worker = null;
+        return exit;
     }
 
 

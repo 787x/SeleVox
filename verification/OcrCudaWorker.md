@@ -15,6 +15,12 @@ dotnet build SeleVox.slnx -c Release
 ./scripts/Test-OcrWorkerIntegration.ps1 -FixtureDirectory artifacts/ocr-cuda/worker-fixture
 ```
 
+### PR #39 退出与断连回归
+
+- Windows x64 Release 和原生 ABI 自检通过。离线测试 535 项通过，1 项 VB-CABLE 实机录音跳过。
+- Worker 集成测试 32 项通过。仅在测试构建中注入原生释放失败、释放中止、释放挂起、响应头或响应正文截断、协议版本或请求编号非法。验证了取消、缺失 DLL、正常释放、旧进程退出后恢复，以及已有识别失败提示在清理异常后仍保留。
+- 在固定独显状态的 RTX 5070 Laptop GPU 上重新通过 BF16 和 Q4_K_M 设置页模型测试与识别。显卡电源切换 A–E 仍待实机验收。
+
 ## RTX 5070 实测对比
 
 驱动 616.92，固定中英混排图片，基线为已有 ABI 1 DLL 直接调用，改动后通过 Worker 管道调用。每种组合启动 3 个新进程，每次加载一次模型并识别 5 次。表格为 3 次的中位数。连续延迟取每次进程中后 4 次的中位数，再跨进程取中位数。RSS 是测试宿主与 Worker 的进程驻留内存合计。显存是整卡已用量相对每次开始的变化。

@@ -51,10 +51,11 @@ if(BUILD_TESTING)
     set_target_properties(selevox_ocr_fixture PROPERTIES OUTPUT_NAME selevox_ocr
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/worker-fixture"
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/worker-fixture")
-    add_custom_target(selevox_ocr_worker_fixture ALL
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:selevox_ocr_worker>" "$<TARGET_FILE_DIR:selevox_ocr_fixture>"
-        DEPENDS selevox_ocr_worker selevox_ocr_fixture)
+    add_executable(selevox_ocr_worker_fixture worker.cpp)
+    target_compile_definitions(selevox_ocr_worker_fixture PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN SELEVOX_OCR_WORKER_FIXTURE)
+    set_target_properties(selevox_ocr_worker_fixture PROPERTIES OUTPUT_NAME selevox_ocr_worker
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/worker-fixture")
+    add_dependencies(selevox_ocr_worker_fixture selevox_ocr_worker selevox_ocr_fixture)
 
     # Compile the same ABI implementation with a private synchronization point.
     # The shipping DLL has no test hook.

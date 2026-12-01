@@ -1,5 +1,9 @@
 #include "ocr.h"
 
+#ifdef SELEVOX_OCR_WORKER_FIXTURE
+#include "../../tests/SeleVox.Tests/OcrWorkerFixtureFaults.h"
+#endif
+
 #include <windows.h>
 #include <cstdlib>
 #include <cstdio>
@@ -75,6 +79,23 @@ void reply(Header request, ocr_status status, char *text = nullptr) {
     if (bytes > max_text) fail();
     Header h{magic, version, request.op | response, request.id, uint32_t(sizeof(status) + bytes)};
     active.store(0); // No further model-handle calls. The reader joins before reusing the handle.
+#ifdef SELEVOX_OCR_WORKER_FIXTURE
+    if (status == fixture_partial_header) {
+        transfer<true>(&h, sizeof(h) / 2);
+        std::abort();
+    }
+    if (status == fixture_partial_body) {
+        transfer<true>(&h, sizeof(h));
+        transfer<true>(&status, sizeof(status) / 2);
+        std::abort();
+    }
+    if (status == fixture_disconnect) fail();
+    if (status == fixture_bad_version || status == fixture_bad_id) {
+        if (status == fixture_bad_version) ++h.version;
+        else ++h.id;
+        status = OCR_OK;
+    }
+#endif
     if (!transfer<true>(&h, sizeof(h)) || !transfer<true>(&status, sizeof(status)) ||
         !transfer<true>(text, DWORD(bytes))) fail();
 }

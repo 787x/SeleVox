@@ -8,6 +8,8 @@ using SeleVox.Core;
 
 namespace SeleVox.App;
 
+internal enum OcrWorkerExit { Clean, Abnormal, Forced, Pending }
+
 internal sealed class OcrWorker
 {
     internal const string FileName = "selevox_ocr_worker.exe";
@@ -17,13 +19,13 @@ internal sealed class OcrWorker
     private const int ExtendedLimitInformation = 9;
     private const uint KillOnJobClose = 0x2000;
     private const string RuntimeError = "Xiaomi OCR 运行时缺失、损坏或版本不匹配，请修复 OcrCuda 文件。";
-    private const string ProtocolError = "Xiaomi OCR Worker 通信失败，请检查 OcrCuda 运行时版本后重试。";
+    private const string ProtocolError = "Xiaomi OCR Worker 返回了无效的通信协议数据，请检查 OcrCuda 文件后重试。";
+    private const string ConnectionError = "Xiaomi OCR Worker 异常退出或连接中断，请重试。若反复发生，请检查 NVIDIA GPU 和驱动。";
     private const string TimeoutError = "Xiaomi OCR Worker 超时，已停止本次操作。请检查 NVIDIA GPU 和驱动后重试。";
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly Process process;
     private readonly SafeFileHandle job;
-    private readonly Stream input, output;
-    private readonly Task stderr;
+    private readonly Stream input, output, errorOutput;
     private readonly TimeSpan? requestTimeout;
     private uint id;
 
@@ -78,7 +80,8 @@ internal sealed class OcrWorker
         }
         input = process.StandardInput.BaseStream;
         output = process.StandardOutput.BaseStream;
-        stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        errorOutput = process.StandardError.BaseStream;
+        ObserveFault(errorOutput.CopyToAsync(Stream.Null));
     }
 
     internal bool IsAlive => !process.HasExited;
@@ -146,13 +149,9 @@ internal sealed class OcrWorker
         catch (IOException)
         {
             await WaitForExitAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
-            var code = process.HasExited ? unchecked((uint)process.ExitCode) : 0;
-            throw new UserFeedbackException(code switch
-            {
-                2 => ProtocolError,
-                0xc0000135 or 0xc000007b or 0xc0000142 => RuntimeError,
-                _ => "Xiaomi OCR Worker 异常退出或连接中断。请检查 NVIDIA GPU 和驱动后重试。"
-            });
+            var startupFailure = op == Hello && process.HasExited &&
+                unchecked((uint)process.ExitCode) is 0xc0000135 or 0xc000007b or 0xc0000142;
+            throw new UserFeedbackException(startupFailure ? RuntimeError : ConnectionError);
         }
         finally { ObserveFault(exchange); }
     }
@@ -182,9 +181,9 @@ internal sealed class OcrWorker
     {
         await write.ConfigureAwait(false);
         var header = new byte[HeaderSize];
-        var first = await output.ReadAsync(header).ConfigureAwait(false);
-        if (first == 0) throw new EndOfStreamException();
-        await ReadFrameAsync(header.AsMemory(first)).ConfigureAwait(false);
+        // EOF at any point in a frame means the pipe disconnected. A complete
+        // header or body can be checked separately for invalid protocol data.
+        await output.ReadExactlyAsync(header).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(16));
         if (BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0)) != Magic ||
             BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4)) != Version ||
@@ -193,36 +192,40 @@ internal sealed class OcrWorker
             length < 4 || length > 4 + MaxText || (op != Recognize && length != 4))
             throw new InvalidDataException();
         var body = new byte[length];
-        await ReadFrameAsync(body).ConfigureAwait(false);
+        await output.ReadExactlyAsync(body).ConfigureAwait(false);
         var status = BinaryPrimitives.ReadInt32LittleEndian(body);
         if ((op == Hello ? status is not (0 or 100) : status is < 0 or > 13) || (status != 0 && length != 4))
             throw new InvalidDataException();
         return (status, Utf8.GetString(body.AsSpan(4)));
     }
 
-    private async Task ReadFrameAsync(Memory<byte> bytes)
+    internal async Task<OcrWorkerExit> StopAsync(bool graceful)
     {
-        try { await output.ReadExactlyAsync(bytes).ConfigureAwait(false); }
-        catch (EndOfStreamException) { throw new InvalidDataException(); }
-    }
-
-    internal async Task<bool> StopAsync(bool graceful)
-    {
+        var exitedBeforeJobClose = !job.IsClosed && process.HasExited;
         try
         {
-            if (graceful && !job.IsClosed && !process.HasExited)
+            if (graceful && !job.IsClosed && !exitedBeforeJobClose)
             {
-                input.Dispose();
-                await WaitForExitAsync(TimeSpan.FromMilliseconds(750)).ConfigureAwait(false);
+                CloseInput();
+                exitedBeforeJobClose = await WaitForExitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
             }
         }
         finally { job.Dispose(); } // KILL_ON_JOB_CLOSE also applies if the parent process dies.
-        if (!await WaitForExitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false)) return false;
-        input.Dispose();
+        if (!exitedBeforeJobClose && !await WaitForExitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+            return OcrWorkerExit.Pending;
+        var exit = !exitedBeforeJobClose ? OcrWorkerExit.Forced :
+            process.ExitCode == 0 ? OcrWorkerExit.Clean : OcrWorkerExit.Abnormal;
+        CloseInput();
         output.Dispose();
+        errorOutput.Dispose();
         process.Dispose();
-        ObserveFault(stderr);
-        return true;
+        return exit;
+    }
+
+    private void CloseInput()
+    {
+        try { input.Dispose(); }
+        catch (IOException) { /* The peer may already have closed the pipe. */ }
     }
 
     private async Task<bool> WaitForExitAsync(TimeSpan timeout)

@@ -88,18 +88,96 @@ public sealed class OcrWorkerTests : IAsyncDisposable
     [OcrWorkerTheory]
     [InlineData(1, "异常退出")]
     [InlineData(2, "超时")]
-    [InlineData(6, "通信失败")]
+    [InlineData(6, "无效的通信协议")]
+    [InlineData(7, "连接中断")]
+    [InlineData(8, "连接中断")]
+    [InlineData(9, "无效的通信协议")]
+    [InlineData(10, "无效的通信协议")]
+    [InlineData(11, "连接中断")]
     public async Task InferenceFaultsAreContained(int signal, string expected)
     {
         var models = Models("saved");
         using var good = Pixel(0);
         using var fault = Pixel(signal);
         await engine.RecognizeAsync(good, models, default);
-        Assert.Contains(expected, (await Assert.ThrowsAsync<UserFeedbackException>(
-            () => engine.RecognizeAsync(fault, models, default))).Message);
+        var failure = await Assert.ThrowsAsync<UserFeedbackException>(
+            () => engine.RecognizeAsync(fault, models, default));
+        Assert.Contains(expected, failure.Message);
+        Assert.DoesNotContain("版本不匹配", failure.Message);
         Assert.True(Assert.Single(children).HasExited);
         await engine.RecognizeAsync(good, models, default);
         Assert.Equal(2, children.Count);
+    }
+
+    [OcrWorkerFact]
+    public async Task SuccessfulModelTestWaitsForCleanExit()
+    {
+        await engine.TestAsync(Models("usable"), default);
+        Assert.True(Assert.Single(children).HasExited);
+    }
+
+    [OcrWorkerTheory]
+    [InlineData("destroy-fail", "释放测试模型时异常退出")]
+    [InlineData("destroy-abort", "释放测试模型时异常退出")]
+    [InlineData("destroy-hang", "释放测试模型超时，已强制关闭")]
+    public async Task FailedTestCleanupIsReportedAndNextRequestRecovers(string fault, string expected)
+    {
+        var failure = await Assert.ThrowsAsync<UserFeedbackException>(
+            () => engine.TestAsync(Models(fault), default));
+        Assert.Contains(expected, failure.Message);
+        Assert.True(Assert.Single(children).HasExited);
+
+        await engine.TestAsync(Models("usable"), default);
+        Assert.Equal(2, children.Count);
+        Assert.True(children[^1].HasExited);
+    }
+
+    [OcrWorkerFact]
+    public async Task CleanupFailureDoesNotReplaceRecognitionError()
+    {
+        var failure = await Assert.ThrowsAsync<UserFeedbackException>(
+            () => engine.TestAsync(Models("wrong-text destroy-fail"), default));
+        Assert.Contains("未正确识别测试图片", failure.Message);
+        Assert.True(Assert.Single(children).HasExited);
+    }
+
+    [OcrWorkerFact]
+    public async Task CachedModelRecoversAfterIdleWorkerExitsAbnormally()
+    {
+        using var image = Pixel(0);
+        var models = Models("saved");
+        await engine.RecognizeAsync(image, models, default);
+        var child = Assert.Single(children);
+        child.Kill();
+        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("SeleVox OCR 123", (await engine.RecognizeAsync(image, models, default)).Text);
+        Assert.Equal(2, children.Count);
+    }
+
+    [OcrWorkerFact]
+    public async Task CancelDuringTestCleanupSuppressesSuccessAndWorkerError()
+    {
+        using var cancel = new CancellationTokenSource();
+        var pending = engine.TestAsync(Models("destroy-hang"), cancel.Token);
+        var child = await firstChild.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        await WaitForEntryAsync(child.Id, "destroy");
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.True(child.HasExited);
+    }
+
+    [OcrWorkerFact]
+    public async Task MissingAbiDllIsReportedAsRuntimeError()
+    {
+        var isolatedPath = Path.Combine(scratch, OcrWorker.FileName);
+        File.Copy(WorkerPath, isolatedPath);
+        var worker = new OcrWorker(isolatedPath, TimeSpan.FromSeconds(5));
+        try
+        {
+            var failure = await Assert.ThrowsAsync<UserFeedbackException>(() => worker.OpenAsync(default));
+            Assert.Contains("运行时缺失", failure.Message);
+        }
+        finally { Assert.NotEqual(OcrWorkerExit.Pending, await worker.StopAsync(graceful: false)); }
     }
 
     [OcrWorkerFact]
