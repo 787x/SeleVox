@@ -6,6 +6,7 @@ $root = (Resolve-Path -LiteralPath $PublishDirectory).Path
 $ocr = Join-Path $root 'OcrCuda'
 if (!$LegacyUpgradeFixture) {
     & (Join-Path $PSScriptRoot 'Test-OcrCudaRelease.ps1') -Directory $ocr
+    & (Join-Path $PSScriptRoot 'Test-OcrCudaWorker.ps1') -Directory $ocr
 } elseif (Test-Path -LiteralPath $ocr) {
     throw 'Legacy upgrade fixtures must predate OcrCuda'
 }

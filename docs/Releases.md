@@ -157,7 +157,7 @@ Portable 需完整解压，可免装 .NET Runtime，但并非所有数据都存�
 
 ## Xiaomi CUDA OCR 候选包
 
-CI 和 Release 构建从同一提交及锁定的 NVIDIA 归档生成 OcrCuda，通过原生 ABI 自检、导出和依赖检查后才合并发布目录。Setup 和 ZIP 共用该目录，排除 GGUF 和 mmproj。CI 在同一 Windows Job 验证候选包。Release 在完成打包和标准用户安装检查后上传资产。最终公开资产仍为 Setup、Portable ZIP 和 SHA256SUMS.txt。见 [PR36 验证记录](../verification/PR36-OcrCudaRelease.md)。
+CI 和 Release 构建从同一提交及锁定的 NVIDIA 归档生成 OcrCuda，通过原生 ABI 自检、Worker 协议握手、导出和依赖检查后才合并发布目录。`runtime.json` 记录 ABI 1、Worker 协议 1 及每个文件的 SHA-256，校验同时检查 Worker 的 x64 EXE 类型。CI 使用测试 DLL 验证崩溃隔离、取消和恢复。Setup 和 Portable 解包校验会运行实际发布的 Worker 握手。Setup 和 ZIP 共用该目录，排除 GGUF 和 mmproj。CI 在同一 Windows Job 验证候选包。Release 在完成打包和标准用户安装检查后上传资产。最终公开资产仍为 Setup、Portable ZIP 和 SHA256SUMS.txt。见 [PR36 验证记录](../verification/PR36-OcrCudaRelease.md)。
 
 PR 自动运行和手动运行在全部检查通过后，都会在运行详情的 **Artifacts** 中提供 `SeleVox-candidate-<run ID>-<run attempt>`。其中包含 `v0.0.0-rc.1` 的 Setup、Portable ZIP 和 `SHA256SUMS.txt`，保留 7 天。普通 push CI 执行完整验证并跳过候选包上传。
 
