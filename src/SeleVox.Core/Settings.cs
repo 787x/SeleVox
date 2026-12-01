@@ -30,6 +30,8 @@ public sealed record Settings(string? VoiceId = null, double Rate = 1, float Vol
     public string? XiaomiModelPath { get; init; }
     public string? XiaomiProjectorPath { get; init; }
     public OcrCompletionAction OcrAction { get; init; }
+    public bool CopyOcrResult { get; init; }
+    public bool CopyOcrAiAnswer { get; init; }
     public bool AllowOcrLlm { get; init; }
     public string? OcrLlmAuthorizedBaseUrl { get; init; }
     public bool AllowsOcrLlm => AllowOcrLlm && NormalizeServiceUrl(LlmBaseUrl) is { } address && address == OcrLlmAuthorizedBaseUrl;
