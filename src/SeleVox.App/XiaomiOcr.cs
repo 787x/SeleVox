@@ -116,10 +116,9 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gp
         // followed by confirmed Eco is eligible for one retry on the original image.
         if (result.Status is 6 or 13 && gpu is not null && gpu.Authorization == authorization)
         {
-            var started = Stopwatch.GetTimestamp();
             if (await gpu.ReadModeAsync(token).ConfigureAwait(false) == GpuMode.Eco)
             {
-                await LoadFreshModelAsync(models, authorization, progress, token, started).ConfigureAwait(false);
+                await LoadFreshModelAsync(models, authorization, progress, token, result.DeviceFailureAt).ConfigureAwait(false);
                 result = await InferAsync(rgb, token).ConfigureAwait(false);
             }
         }
@@ -132,7 +131,7 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gp
         return new CapturedText(text, TextSource.ScreenOcr);
     }
 
-    private async Task<(int Status, string Text)> InferAsync(OcrRgb24 rgb, CancellationToken token)
+    private async Task<(int Status, string Text, long DeviceFailureAt)> InferAsync(OcrRgb24 rgb, CancellationToken token)
     {
         (int Status, string Text) result;
         try { result = await worker!.RecognizeAsync(rgb, token).ConfigureAwait(false); }
@@ -143,12 +142,13 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gp
             throw;
         }
 
+        var deviceFailureAt = result.Status is 6 or 13 ? Stopwatch.GetTimestamp() : 0;
         // A returned cancellation leaves the ABI handle idle. Device/inference
         // failures can leave CUDA state stale, so retire before the next request.
         if (result.Status is 2 or 6 or 7 or 9 or 10 or 13 or 14)
             await ReleaseAsync(graceful: false).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        return result;
+        return (result.Status, result.Text, deviceFailureAt);
     }
 
     private async Task EnsureModelAsync(OcrModels models, int authorization, Action<string>? progress, CancellationToken token)
