@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define OCR_ABI_VERSION 1u
+#define OCR_ABI_VERSION 2u
 #define OCR_MAX_SIDE 8192u
 #define OCR_MAX_PIXELS (32u * 1024u * 1024u)
 
@@ -22,7 +22,7 @@ enum {
     OCR_MODEL_FILE = 3, OCR_MODEL_ARCH = 4, OCR_MMPROJ = 5,
     OCR_CUDA_UNAVAILABLE = 6, OCR_VRAM = 7, OCR_CANCELLED = 8,
     OCR_INFERENCE = 9, OCR_BUSY = 10, OCR_LIMIT = 11, OCR_HOST_MEMORY = 12,
-    OCR_CUDA_INITIALIZATION = 13
+    OCR_CUDA_INITIALIZATION = 13, OCR_CUDA_NO_DEVICE = 14
 };
 
 typedef struct ocr_options {
@@ -45,6 +45,7 @@ typedef struct ocr_image {
 } ocr_image;
 
 OCR_API uint32_t __cdecl ocr_abi_version(void);
+OCR_API ocr_status __cdecl ocr_probe(const ocr_options *options);
 OCR_API ocr_status __cdecl ocr_create(const ocr_options *options, ocr_handle *out);
 /* The caller must wait for return before reading out. On failure *out is NULL. */
 OCR_API ocr_status __cdecl ocr_recognize(ocr_handle handle, const ocr_image *image, char **out);

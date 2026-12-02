@@ -34,7 +34,9 @@ public sealed class OcrWorkerTests : IAsyncDisposable
     private static string WorkerPath => Environment.GetEnvironmentVariable("SELEVOX_OCR_WORKER_FIXTURE")
         ?? throw new InvalidOperationException("Specify the absolute native Worker fixture path.");
 
-    public OcrWorkerTests() => engine = new XiaomiOcr(() =>
+    public OcrWorkerTests() => engine = new XiaomiOcr(StartWorker);
+
+    private OcrWorker StartWorker()
     {
         Assert.All(children, child => Assert.True(child.HasExited));
         var worker = new OcrWorker(WorkerPath, TimeSpan.FromSeconds(5));
@@ -42,7 +44,204 @@ public sealed class OcrWorkerTests : IAsyncDisposable
         children.Add(child);
         firstChild.TrySetResult(child);
         return worker;
-    });
+    }
+
+    [OcrWorkerTheory]
+    [InlineData(OcrGpuPolicy.Ask, true, false)]
+    [InlineData(OcrGpuPolicy.Automatic, true, false)]
+    [InlineData(OcrGpuPolicy.Never, false, false)]
+    [InlineData(OcrGpuPolicy.Ask, false, false)]
+    [InlineData(OcrGpuPolicy.Automatic, true, true)]
+    public async Task FirstRequestAfterExternalEcoRetiresCachedWorker(OcrGpuPolicy policy, bool accept, bool modelTest)
+    {
+        var models = Models("cached-unavailable");
+        File.WriteAllText(models.Model!, "1");
+        var control = new GpuFixture { Mode = GpuMode.Standard };
+        var prompts = 0;
+        var original = default(Process);
+        control.OnWrite = () =>
+        {
+            Assert.True(original!.HasExited);
+            File.WriteAllText(models.Model!, "1");
+        };
+        var manager = new OcrGpuManager(control, () => policy, _ =>
+        {
+            prompts++;
+            Assert.True(original!.HasExited);
+            Assert.Equal(2, children.Count);
+            Assert.All(children, child => Assert.True(child.HasExited));
+            return Task.FromResult(accept ? OcrGpuConsent.Continue : OcrGpuConsent.Cancel);
+        }, _ => Task.CompletedTask);
+        await using var shutdown = new EngineScope(new XiaomiOcr(StartWorker, manager));
+        using var image = Pixel(0);
+        var expected = await shutdown.Engine.RecognizeAsync(image, models, default);
+        original = Assert.Single(children);
+        Assert.Equal(expected, await shutdown.Engine.RecognizeAsync(image, models, default));
+        Assert.Same(original, Assert.Single(children));
+
+        control.Mode = GpuMode.Eco;
+        File.WriteAllText(models.Model!, "0");
+        if (modelTest) await shutdown.Engine.TestAsync(models, default);
+        else if (accept) Assert.Equal(expected, await shutdown.Engine.RecognizeAsync(image, models, default));
+        else if (policy == OcrGpuPolicy.Never)
+            await Assert.ThrowsAsync<UserFeedbackException>(() => shutdown.Engine.RecognizeAsync(image, models, default));
+        else await Assert.ThrowsAnyAsync<OperationCanceledException>(() => shutdown.Engine.RecognizeAsync(image, models, default));
+
+        Assert.False(File.Exists(models.Model! + ".stale"));
+        Assert.True(original.HasExited);
+        Assert.Equal(policy == OcrGpuPolicy.Ask ? 1 : 0, prompts);
+        Assert.Equal(accept ? 1 : 0, control.Writes);
+        Assert.Equal(accept ? 3 : 2, children.Count);
+        Assert.Equal(!accept, children[^1].HasExited);
+    }
+
+    [OcrWorkerTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public async Task CachedWorkerContinuesWhenModeDoesNotConfirmEco(int mode)
+    {
+        var control = new GpuFixture { Mode = (GpuMode)mode };
+        var manager = new OcrGpuManager(control, () => OcrGpuPolicy.Ask, _ => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        await using var shutdown = new EngineScope(new XiaomiOcr(StartWorker, manager));
+        var models = Models("saved");
+        using var image = Pixel(0);
+        var expected = await shutdown.Engine.RecognizeAsync(image, models, default);
+        Assert.Equal(expected, await shutdown.Engine.RecognizeAsync(image, models, default));
+        Assert.False(Assert.Single(children).HasExited);
+        Assert.Equal(0, control.Writes);
+    }
+
+    [OcrWorkerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeviceLossAfterModeCheckRetriesAtMostOnce(bool loseAgain)
+    {
+        var models = Models("cached-unavailable");
+        File.WriteAllText(models.Model!, "1");
+        var control = new GpuFixture { Mode = GpuMode.Standard };
+        control.OnWrite = () => File.WriteAllText(models.Model!, "1");
+        var manager = new OcrGpuManager(control, () => OcrGpuPolicy.Automatic,
+            _ => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        await using var shutdown = new EngineScope(new XiaomiOcr(StartWorker, manager));
+        using var image = Pixel(0);
+        var expected = await shutdown.Engine.RecognizeAsync(image, models, default);
+        var original = Assert.Single(children);
+        control.OnRead = () =>
+        {
+            control.OnRead = null;
+            control.Mode = GpuMode.Eco;
+            File.WriteAllText(models.Model!, "0");
+        };
+        var next = shutdown.Engine.RecognizeAsync(image, models, default, message =>
+        {
+            if (loseAgain && message.StartsWith("正在加载") && control.Writes == 1)
+            {
+                // This time loss precedes Load. Its native device error must end the request.
+                control.Mode = GpuMode.Eco;
+                File.WriteAllText(models.Model!, "0");
+            }
+        });
+        if (loseAgain) await Assert.ThrowsAsync<UserFeedbackException>(() => next);
+        else Assert.Equal(expected, await next);
+        Assert.True(File.Exists(models.Model! + ".stale"));
+        Assert.True(original.HasExited);
+        Assert.Equal(1, control.Writes);
+        Assert.Equal(3, children.Count);
+        Assert.Equal(loseAgain, children[^1].HasExited);
+    }
+
+    [OcrWorkerFact]
+    public async Task GpuRecoveryReapsFailedProbesAndReusesSuccessfulWorker()
+    {
+        var models = Models("unavailable");
+        var control = new GpuFixture();
+        var manager = new OcrGpuManager(control, () => OcrGpuPolicy.Automatic,
+            _ => throw new InvalidOperationException(), _ => Task.CompletedTask, retryDelay: TimeSpan.Zero);
+        var probeCount = 0;
+        await using var shutdown = new EngineScope(new XiaomiOcr(() =>
+        {
+            if (++probeCount == 3) File.WriteAllText(models.Model!, "1");
+            return StartWorker();
+        }, manager));
+        using var image = Pixel(0);
+        Assert.Equal("SeleVox OCR 123", (await shutdown.Engine.RecognizeAsync(image, models, default)).Text);
+        Assert.Equal(1, control.Writes);
+        Assert.Equal(3, children.Count);
+        Assert.False(children[^1].HasExited);
+        await shutdown.Engine.RecognizeAsync(image, models, default);
+        Assert.Equal(3, children.Count);
+    }
+
+    [OcrWorkerFact]
+    public async Task QueuedAndReplacementRequestsDoNotDuplicatePrompt()
+    {
+        var models = Models("unavailable");
+        var control = new GpuFixture();
+        var confirming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<OcrGpuConsent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var prompts = 0;
+        var manager = new OcrGpuManager(control, () => OcrGpuPolicy.Ask, async token =>
+        {
+            prompts++;
+            confirming.TrySetResult();
+            return await answer.Task.WaitAsync(token);
+        }, _ => Task.CompletedTask);
+        using var cancellation = new CancellationTokenSource();
+        await using var shutdown = new EngineScope(new XiaomiOcr(StartWorker, manager));
+        using var image = Pixel(0);
+        var first = shutdown.Engine.TestAsync(models, cancellation.Token);
+        await confirming.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        var queued = shutdown.Engine.RecognizeAsync(image, models, default);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        await Assert.ThrowsAsync<UserFeedbackException>(() => queued);
+        Assert.Equal(1, prompts);
+        Assert.Equal(0, control.Writes);
+        Assert.All(children, child => Assert.True(child.HasExited));
+    }
+
+    [OcrWorkerTheory]
+    [InlineData("probe-abort", "连接中断")]
+    [InlineData("probe-hang", "超时")]
+    public async Task UnhealthyProbeIsRetiredBeforeNextRequest(string fault, string expected)
+    {
+        using var image = Pixel(0);
+        Assert.Contains(expected, (await Assert.ThrowsAsync<UserFeedbackException>(
+            () => engine.RecognizeAsync(image, Models(fault), default))).Message);
+        Assert.True(Assert.Single(children).HasExited);
+        await engine.RecognizeAsync(image, Models("saved"), default);
+        Assert.Equal(2, children.Count);
+    }
+
+    private sealed class GpuFixture : IOcrGpuControl
+    {
+        internal int Writes { get; private set; }
+        internal GpuMode Mode { get; set; } = GpuMode.Eco;
+        internal Action? OnRead { get; set; }
+        internal Action? OnWrite { get; set; }
+        public GpuMode ReadMode(CancellationToken token)
+        {
+            var observed = Mode;
+            OnRead?.Invoke();
+            return observed;
+        }
+        public GpuSwitchResult EnableStandard(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Writes++;
+            OnWrite?.Invoke();
+            Mode = GpuMode.Standard;
+            return GpuSwitchResult.Requested;
+        }
+    }
+
+    private sealed record EngineScope(XiaomiOcr Engine) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await Engine.ShutdownAsync();
+    }
 
     [OcrWorkerFact]
     public async Task UnavailableLoadAndDeviceLossReplaceWorkerOnlyForNextRequest()
@@ -230,9 +429,9 @@ public sealed class OcrWorkerTests : IAsyncDisposable
 
     [OcrWorkerTheory]
     [InlineData(0, 0, 0)]
-    [InlineData(2, 0, 20)]
+    [InlineData(1, 0, 20)]
     [InlineData(1, 0, 10)]
-    [InlineData(1, int.MaxValue, 20)]
+    [InlineData(2, int.MaxValue, 20)]
     public async Task WorkerRejectsInvalidOrTruncatedFrames(int version, int length, int count)
     {
         using var child = StartRawWorker();
@@ -289,7 +488,7 @@ public sealed class OcrWorkerTests : IAsyncDisposable
         RedirectStandardOutput = true, RedirectStandardError = true
     })!;
 
-    private static byte[] Header(int op, int id, int length, int version = 1)
+    private static byte[] Header(int op, int id, int length, int version = 2)
     {
         using var frame = new MemoryStream();
         using var writer = new BinaryWriter(frame);

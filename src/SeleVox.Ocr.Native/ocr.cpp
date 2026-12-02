@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -85,6 +86,12 @@ bool metadata_equals(const gguf_context *metadata, const char *key, const char *
         std::strcmp(gguf_get_val_str(metadata, index), expected) == 0;
 }
 
+uint32_t metadata_dimension(const gguf_context *metadata, const char *key) {
+    const auto index = gguf_find_key(metadata, key);
+    return index >= 0 && gguf_get_kv_type(metadata, index) == GGUF_TYPE_UINT32 ?
+        gguf_get_val_u32(metadata, index) : 0;
+}
+
 ocr_status cuda_status(cudaError_t status) {
     switch (status) {
     case cudaSuccess: return OCR_OK;
@@ -94,16 +101,51 @@ ocr_status cuda_status(cudaError_t status) {
     }
 }
 
-ocr_status check_cuda_device() {
+ocr_status check_cuda_device(bool probe = false) {
     int count = 0;
-    const auto enumerated = cuda_status(cudaGetDeviceCount(&count));
+    const auto device_count = cudaGetDeviceCount(&count);
+    if (probe && (device_count == cudaErrorNoDevice || (device_count == cudaSuccess && count == 0)))
+        return OCR_CUDA_NO_DEVICE;
+    const auto enumerated = cuda_status(device_count);
     if (enumerated != OCR_OK) return enumerated;
     if (!count) return OCR_CUDA_UNAVAILABLE;
     const auto selected = cuda_status(cudaSetDevice(0));
     if (selected != OCR_OK) return selected;
     // Query the device through the driver even when device enumeration is cached.
     size_t free_bytes = 0, total_bytes = 0;
-    return cuda_status(cudaMemGetInfo(&free_bytes, &total_bytes));
+    const auto memory = cuda_status(cudaMemGetInfo(&free_bytes, &total_bytes));
+    return probe && memory == OCR_OK && !free_bytes ? OCR_VRAM : memory;
+}
+
+bool has_tensor_data(const gguf_context *metadata, const char *path) {
+    std::error_code error;
+    const auto length = std::filesystem::file_size(std::filesystem::u8path(path), error);
+    const auto start = gguf_get_data_offset(metadata);
+    const auto tensors = gguf_get_n_tensors(metadata);
+    if (error || length < start || tensors <= 0) return false;
+    const auto data_length = length - start;
+    for (int64_t i = 0; i < tensors; ++i) {
+        const auto offset = gguf_get_tensor_offset(metadata, i);
+        if (offset > data_length || gguf_get_tensor_size(metadata, i) > data_length - offset) return false;
+    }
+    return true;
+}
+
+ocr_status validate_models(const ocr_options &options) {
+    const gguf_init_params metadata_only{true, nullptr};
+    std::unique_ptr<gguf_context, decltype(&gguf_free)> metadata(
+        gguf_init_from_file(options.model_path, metadata_only), gguf_free);
+    if (!metadata) return OCR_MODEL_FILE;
+    if (!metadata_equals(metadata.get(), "general.architecture", "qwen35")) return OCR_MODEL_ARCH;
+    if (!has_tensor_data(metadata.get(), options.model_path)) return OCR_MODEL_FILE;
+    const auto embedding = metadata_dimension(metadata.get(), "qwen35.embedding_length");
+    if (!embedding) return OCR_MODEL_FILE;
+    metadata.reset(gguf_init_from_file(options.mmproj_path, metadata_only));
+    if (!metadata || !metadata_equals(metadata.get(), "general.architecture", "clip") ||
+        !metadata_equals(metadata.get(), "clip.projector_type", "qwen3vl_merger") ||
+        metadata_dimension(metadata.get(), "clip.vision.projection_dim") != embedding ||
+        !has_tensor_data(metadata.get(), options.mmproj_path)) return OCR_MMPROJ;
+    return OCR_OK;
 }
 
 ocr_status load(const ocr_options &options, Engine &engine, uint32_t context_tokens) {
@@ -113,16 +155,8 @@ ocr_status load(const ocr_options &options, Engine &engine, uint32_t context_tok
         mtmd_helper_log_set(log_backend, nullptr);
     });
 
-    const gguf_init_params metadata_only{true, nullptr};
-    std::unique_ptr<gguf_context, decltype(&gguf_free)> metadata(
-        gguf_init_from_file(options.model_path, metadata_only), gguf_free);
-    if (!metadata) return OCR_MODEL_FILE;
-    if (!metadata_equals(metadata.get(), "general.architecture", "qwen35")) return OCR_MODEL_ARCH;
-    metadata.reset(gguf_init_from_file(options.mmproj_path, metadata_only));
-    if (!metadata || !metadata_equals(metadata.get(), "general.architecture", "clip") ||
-        !metadata_equals(metadata.get(), "clip.projector_type", "qwen3vl_merger")) return OCR_MMPROJ;
-    metadata.reset();
-
+    const auto valid = validate_models(options);
+    if (valid != OCR_OK) return valid;
     const auto available = check_cuda_device();
     if (available != OCR_OK) return available;
     std::call_once(backend_once, llama_backend_init);
@@ -231,6 +265,17 @@ ocr_status recognize(Engine &engine, const ocr_image &image, std::string &text) 
 } // namespace
 
 uint32_t ocr_abi_version() { return OCR_ABI_VERSION; }
+
+ocr_status ocr_probe(const ocr_options *options) {
+    if (!options || options->size < sizeof(ocr_options) || options->version != OCR_ABI_VERSION ||
+        !options->model_path || !options->mmproj_path) return OCR_INVALID_ARGUMENT;
+    try {
+        const auto valid = validate_models(*options);
+        if (valid != OCR_OK) return valid;
+        return check_cuda_device(true);
+    } catch (const std::bad_alloc &) { return OCR_HOST_MEMORY; }
+      catch (...) { return OCR_INFERENCE; }
+}
 
 ocr_status ocr_create(const ocr_options *options, ocr_handle *out) {
     if (!out) return OCR_INVALID_ARGUMENT;
@@ -344,6 +389,7 @@ const char *ocr_error_message(ocr_status status) {
     case OCR_BUSY: return "OCR recognition is already active";
     case OCR_LIMIT: return "OCR exceeded its context or generation budget";
     case OCR_HOST_MEMORY: return "Host memory allocation failed";
+    case OCR_CUDA_NO_DEVICE: return "No CUDA device found";
     case OCR_CUDA_INITIALIZATION: return "CUDA driver or device context initialization failed";
     default: return "Unknown OCR status";
     }

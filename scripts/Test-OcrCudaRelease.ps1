@@ -14,8 +14,8 @@ if ((Get-Item -LiteralPath $Directory).Attributes -band [IO.FileAttributes]::Rep
 $manifest = Get-Content -LiteralPath (Join-Path $Directory 'runtime.json') -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.commit -notmatch '^[a-f0-9]{40}$' -or ($ExpectedCommit -and $manifest.commit -cne $ExpectedCommit) -or
     $manifest.llama -cne '873e5d8e39feb34a376e0efd01bf3f665dfffeb5' -or $manifest.cuda -cne '13.4.1' -or
-    $manifest.architectures -cne '86;89;120' -or $manifest.abi -ne 1 -or
-    $manifest['workerProtocol'] -ne 1) { throw 'OCR runtime provenance or version mismatch' }
+    $manifest.architectures -cne '86;89;120' -or $manifest.abi -ne 2 -or
+    $manifest['workerProtocol'] -ne 2) { throw 'OCR runtime provenance or version mismatch' }
 if ($manifest.files.Count -ne $required.Count) { throw 'Unexpected OCR runtime manifest entries' }
 foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or

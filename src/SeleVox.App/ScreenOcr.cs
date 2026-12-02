@@ -89,9 +89,9 @@ internal sealed class ScreenSnapshot(Rectangle bounds, Bitmap image) : IDisposab
 
 internal sealed class ScreenOcr(LocalOcr local, XiaomiOcr xiaomi)
 {
-    internal Task<CapturedText> RecognizeAsync(Bitmap image, Settings snapshot, CancellationToken token) =>
+    internal Task<CapturedText> RecognizeAsync(Bitmap image, Settings snapshot, CancellationToken token, Action<string>? progress = null) =>
         snapshot.OcrEngine == OcrEngine.XiaomiCuda
-            ? xiaomi.RecognizeAsync(image, OcrModels.From(snapshot), token)
+            ? xiaomi.RecognizeAsync(image, OcrModels.From(snapshot), token, progress)
             : local.RecognizeAsync(image, snapshot.OcrLanguage, token);
 }
 

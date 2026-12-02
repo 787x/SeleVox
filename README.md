@@ -65,7 +65,9 @@ Portable 使用步骤：
 
 按 **`Ctrl+Alt+O`**，拖动选择屏幕区域。框选使用深浅双轮廓的高对比度十字光标，便于在浅色和深色背景上定位。SeleVox 在本机识别简体中文和英文，并打开可编辑结果窗口，供你**复制、朗读或问 AI**；按 `Esc` 可取消框选。
 
-默认引擎是 Tesseract，支持简体中文和英文。v0.1.3 的 Setup 和 Portable 均已集成 Xiaomi-OCR-0 的 CUDA 运行时（需要兼容的 NVIDIA GPU 和驱动），无需另行安装 CUDA Toolkit。软件不包含、不下载也不复制模型。首次截图识别加载模型并占用显存，后续识别复用实例。 当前源码中的 Xiaomi CUDA OCR 由独立 Worker 执行。独显不可用、Worker 异常退出或超时时，SeleVox 会反馈错误。恢复独显后可重新测试或框选。精度支持取决于实际 GGUF 和内置 llama.cpp 版本。在设置中分别选择自行下载的语言 GGUF 和配套视觉投影器 mmproj GGUF，点击“测试模型”，成功后点击底部“保存设置”。两份文件可放在不同目录。Xiaomi 自动识别图片中的文字，语言下拉框仅对 Tesseract 生效。切回 Tesseract 时会保留已保存的 Xiaomi 文件路径。架构范围和准备方式见 [CUDA OCR 说明](docs/OcrCuda.md)。
+默认引擎是 Tesseract，支持简体中文和英文。v0.1.3 的 Setup 和 Portable 均已集成 Xiaomi-OCR-0 的 CUDA 运行时（需要兼容的 NVIDIA GPU 和驱动），无需另行安装 CUDA Toolkit。软件不包含、不下载也不复制模型。首次截图识别加载模型并占用显存，后续识别复用实例。 当前源码中的 Xiaomi CUDA OCR 由独立 Worker 执行。Worker 异常退出或超时时，SeleVox 会反馈错误并回收进程。精度支持取决于实际 GGUF 和内置 llama.cpp 版本。在设置中分别选择自行下载的语言 GGUF 和配套视觉投影器 mmproj GGUF，点击“测试模型”，成功后点击底部“保存设置”。两份文件可放在不同目录。Xiaomi 自动识别图片中的文字，语言下拉框仅对 Tesseract 生效。切回 Tesseract 时会保留已保存的 Xiaomi 文件路径。架构范围和准备方式见 [CUDA OCR 说明](docs/OcrCuda.md)。
+
+兼容的 ASUS NVIDIA 双显卡设备可以在「CUDA 显卡自动管理」中选择**询问是否切换（默认）**、**自动切换**或**不切换**。集显（Eco）模式下实际测试模型或完成框选时，SeleVox 可按已保存策略切至标准（Standard）模式，等待 CUDA 就绪后继续本次操作。无需安装 G-Helper，OCR 完成后不会自动关闭独显。
 
 OCR 区域可选择并保存识别后的互斥动作：**仅显示结果**（默认，旧配置保持此行为）、**自动朗读**或**自动问 AI**。每次仍须主动框选，先显示结果窗口，再执行所选动作。自动动作使用本次识别原文和已保存配置，随后编辑只影响手动按钮。多显示器下可在任一显示器内框选，单次不跨越多块屏幕。
 

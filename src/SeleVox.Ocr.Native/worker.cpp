@@ -17,11 +17,11 @@
 
 namespace {
 constexpr uint32_t magic = 0x584f5653;
-constexpr uint32_t version = 1;
+constexpr uint32_t version = 2;
 constexpr uint32_t response = 0x80000000;
 constexpr uint32_t max_paths = 2 * 32768 * 4;
 constexpr uint32_t max_text = 1024 * 1024;
-enum Op : uint32_t { hello = 1, load, recognize, cancel };
+enum Op : uint32_t { hello = 1, load, recognize, cancel, probe };
 constexpr ocr_status runtime_error = 100;
 
 struct Header { uint32_t magic, version, op, id, length; };
@@ -47,6 +47,7 @@ bool transfer(void *buffer, DWORD length) {
 [[noreturn]] void fail() { std::_Exit(2); }
 
 struct Api {
+    decltype(&ocr_probe) probe{};
     decltype(&ocr_create) create{};
     decltype(&ocr_recognize) recognize{};
     decltype(&ocr_cancel) cancel{};
@@ -65,12 +66,13 @@ struct Api {
         if (!module) return false;
         const auto get_version = reinterpret_cast<decltype(&ocr_abi_version)>(GetProcAddress(module, "ocr_abi_version"));
         if (!get_version || get_version() != OCR_ABI_VERSION) return false;
+        probe = reinterpret_cast<decltype(probe)>(GetProcAddress(module, "ocr_probe"));
         create = reinterpret_cast<decltype(create)>(GetProcAddress(module, "ocr_create"));
         recognize = reinterpret_cast<decltype(recognize)>(GetProcAddress(module, "ocr_recognize"));
         cancel = reinterpret_cast<decltype(cancel)>(GetProcAddress(module, "ocr_cancel"));
         destroy = reinterpret_cast<decltype(destroy)>(GetProcAddress(module, "ocr_destroy"));
         free_text = reinterpret_cast<decltype(free_text)>(GetProcAddress(module, "ocr_free_text"));
-        return create && recognize && cancel && destroy && free_text;
+        return probe && create && recognize && cancel && destroy && free_text;
     }
 };
 
@@ -157,7 +159,7 @@ int main() {
         if (work.joinable()) work.join();
         last_id = h.id;
         recognizing = h.op == recognize;
-        if (h.op == load && !model && h.length >= 3 && h.length <= max_paths) {
+        if ((h.op == load || h.op == probe) && !model && h.length >= 3 && h.length <= max_paths) {
             std::string paths(h.length, '\0');
             if (!transfer<false>(paths.data(), h.length)) fail();
             const auto sep = paths.find('\0');
@@ -165,6 +167,10 @@ int main() {
             active.store(h.id);
             work = std::thread([&, h, sep, paths = std::move(paths)] {
                 ocr_options options{sizeof(ocr_options), OCR_ABI_VERSION, paths.c_str(), paths.c_str() + sep + 1, 0, 0};
+                if (h.op == probe) {
+                    reply(h, api.probe(&options));
+                    return;
+                }
                 ocr_handle created = 0;
                 const auto status = api.create(&options, &created);
                 model = created;

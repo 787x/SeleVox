@@ -36,7 +36,7 @@ public sealed class XiaomiOcrWindowTests
             return null;
         }, () => { }, () => { }, () => { }, () => Task.FromResult<string?>(null), () => { })
         {
-            TestXiaomiOcr = (_, token) => { testToken = token; return pending.Task; }
+            TestXiaomiOcr = (_, token, _) => { testToken = token; return pending.Task; }
         };
         try
         {
@@ -108,7 +108,7 @@ public sealed class XiaomiOcrWindowTests
         window = new MainWindow(saved, updated => { saved = updated; window!.SetAutomaticSettings(updated); return null; },
             () => { }, () => { }, () => { }, () => Task.FromResult<string?>(null), () => { })
         {
-            TestXiaomiOcr = async (models, token) =>
+            TestXiaomiOcr = async (models, token, _) =>
             {
                 try { await runtime.TestAsync(models, token); }
                 finally { completion.TrySetResult(); }

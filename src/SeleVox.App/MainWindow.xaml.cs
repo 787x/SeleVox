@@ -170,7 +170,7 @@ public partial class MainWindow : Window
             (savedSettings.OcrEngine != engine || models != OcrModels.From(savedSettings)))
         { SetNotice("请先测试当前 Xiaomi OCR 模型组合，成功后再保存。"); return; }
         var error = save(savedSettings with { OcrEngine = engine, XiaomiModelPath = models.Model,
-            XiaomiProjectorPath = models.Projector, VoiceId = Voice.SelectedValue as string, Rate = Rate.Value, Volume = (float)Volume.Value,
+            XiaomiProjectorPath = models.Projector, OcrGpuPolicy = SelectedOcrGpuPolicy(), VoiceId = Voice.SelectedValue as string, Rate = Rate.Value, Volume = (float)Volume.Value,
             StartupSilenceMilliseconds = (int)Math.Round(StartupSilence.Value),
             Provider = provider, AzureRegion = provider == TtsProvider.Azure ? Region.Text.Trim() : savedSettings.AzureRegion,
             AzureVoice = provider == TtsProvider.Azure ? CloudVoice.SelectedValue as string : savedSettings.AzureVoice,

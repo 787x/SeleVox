@@ -13,8 +13,8 @@ internal enum OcrWorkerExit { Clean, Abnormal, Forced, Pending }
 internal sealed class OcrWorker
 {
     internal const string FileName = "selevox_ocr_worker.exe";
-    private const uint Magic = 0x584f5653, Version = 1, Response = 0x80000000;
-    private const uint Hello = 1, Load = 2, Recognize = 3, Cancel = 4;
+    private const uint Magic = 0x584f5653, Version = 2, Response = 0x80000000;
+    private const uint Hello = 1, Load = 2, Recognize = 3, Cancel = 4, Probe = 5;
     private const int HeaderSize = 20, MaxText = 1024 * 1024;
     private const int ExtendedLimitInformation = 9;
     private const uint KillOnJobClose = 0x2000;
@@ -84,6 +84,7 @@ internal sealed class OcrWorker
         ObserveFault(errorOutput.CopyToAsync(Stream.Null));
     }
 
+    internal bool StopPending => job.IsClosed;
     internal bool IsAlive => !process.HasExited;
     internal int ProcessId => process.Id;
 
@@ -93,14 +94,20 @@ internal sealed class OcrWorker
             throw new UserFeedbackException(RuntimeError);
     }
 
-    internal async Task<int> LoadAsync(OcrModels models, CancellationToken token)
+    internal Task<int> LoadAsync(OcrModels models, CancellationToken token) =>
+        RequestModelsAsync(Load, models, TimeSpan.FromMinutes(3), token);
+
+    internal Task<int> ProbeAsync(OcrModels models, CancellationToken token) =>
+        RequestModelsAsync(Probe, models, TimeSpan.FromSeconds(6), token);
+
+    private async Task<int> RequestModelsAsync(uint op, OcrModels models, TimeSpan timeout, CancellationToken token)
     {
         byte[] paths;
         try { paths = Utf8.GetBytes(models.Model + "\0" + models.Projector); }
         catch (EncoderFallbackException) { throw new UserFeedbackException("Xiaomi OCR 模型路径包含无效字符。"); }
         if (paths.Length > 2 * 32768 * 4)
             throw new UserFeedbackException("Xiaomi OCR 模型路径过长。");
-        return (await RequestAsync(Load, paths, null, TimeSpan.FromMinutes(3), token).ConfigureAwait(false)).Status;
+        return (await RequestAsync(op, paths, null, timeout, token).ConfigureAwait(false)).Status;
     }
 
     internal Task<(int Status, string Text)> RecognizeAsync(OcrRgb24 rgb, CancellationToken token)
@@ -125,7 +132,7 @@ internal sealed class OcrWorker
             {
                 return await exchange.WaitAsync(requestTimeout ?? timeout, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (write.IsCompletedSuccessfully && op != Hello)
+            catch (OperationCanceledException) when (write.IsCompletedSuccessfully && op is not (Hello or Probe))
             {
                 // The complete image must precede Cancel on the same pipe. If still
                 // uploading, the caller retires the worker and breaks the blocked pipe.
@@ -150,7 +157,7 @@ internal sealed class OcrWorker
         {
             await WaitForExitAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
             var startupFailure = op == Hello && process.HasExited &&
-                unchecked((uint)process.ExitCode) is 0xc0000135 or 0xc000007b or 0xc0000142;
+                unchecked((uint)process.ExitCode) is 0xc0000135 or 0xc000007b or 0xc0000142 or 2;
             throw new UserFeedbackException(startupFailure ? RuntimeError : ConnectionError);
         }
         finally { ObserveFault(exchange); }
@@ -194,7 +201,7 @@ internal sealed class OcrWorker
         var body = new byte[length];
         await output.ReadExactlyAsync(body).ConfigureAwait(false);
         var status = BinaryPrimitives.ReadInt32LittleEndian(body);
-        if ((op == Hello ? status is not (0 or 100) : status is < 0 or > 13) || (status != 0 && length != 4))
+        if ((op == Hello ? status is not (0 or 100) : status is < 0 or > 14) || (status != 0 && length != 4))
             throw new InvalidDataException();
         return (status, Utf8.GetString(body.AsSpan(4)));
     }
