@@ -8,14 +8,22 @@ public partial class MainWindow
 {
     private CancellationTokenSource? ocrModelTest;
     private OcrModels? verifiedOcrModels;
-    internal Func<OcrModels, CancellationToken, Task>? TestXiaomiOcr { get; init; }
+    private bool gpuStatusLoading;
+    internal Func<GpuMode>? ReadOcrGpuMode { get; init; }
+    internal Func<OcrModels, CancellationToken, Action<string>, Task>? TestXiaomiOcr { get; init; }
 
     private void InitializeOcrSettings(Settings settings)
     {
         XiaomiModelPath.Text = settings.XiaomiModelPath ?? "";
         XiaomiProjectorPath.Text = settings.XiaomiProjectorPath ?? "";
         OcrEngineChoice.SelectedIndex = (int)settings.OcrEngine;
-        IsVisibleChanged += (_, _) => { if (!IsVisible && ocrModelTest is not null) ResetOcrTest(); };
+        OcrGpuPolicyChoice.SelectedIndex = (int)settings.OcrGpuPolicy;
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) CancelOcrModelTest();
+            else _ = RefreshOcrGpuModeAsync();
+        };
+        Activated += (_, _) => _ = RefreshOcrGpuModeAsync();
     }
 
     private OcrModels CandidateModels() => new(XiaomiModelPath.Text.Trim(), XiaomiProjectorPath.Text.Trim());
@@ -27,6 +35,45 @@ public partial class MainWindow
         XiaomiModelsPanel.Visibility = useXiaomi ? Visibility.Visible : Visibility.Collapsed;
         OcrLanguageChoice.IsEnabled = !useXiaomi;
         if (!useXiaomi) ResetOcrTest();
+        else _ = RefreshOcrGpuModeAsync();
+    }
+
+    internal void CancelOcrModelTest()
+    {
+        if (ocrModelTest is not null) ResetOcrTest();
+    }
+
+    internal void RememberOcrGpuPolicy()
+    {
+        savedSettings = savedSettings with { OcrGpuPolicy = OcrGpuPolicy.Automatic };
+        OcrGpuPolicyChoice.SelectedIndex = (int)OcrGpuPolicy.Automatic;
+    }
+
+    private OcrGpuPolicy SelectedOcrGpuPolicy() =>
+        OcrGpuPolicyChoice.IsVisible && OcrGpuPolicyChoice.SelectedIndex >= 0
+            ? (OcrGpuPolicy)OcrGpuPolicyChoice.SelectedIndex : savedSettings.OcrGpuPolicy;
+
+    private async Task RefreshOcrGpuModeAsync()
+    {
+        if (gpuStatusLoading || !IsVisible || OcrEngineChoice.SelectedIndex != (int)OcrEngine.XiaomiCuda ||
+            ReadOcrGpuMode is not { } read) return;
+        gpuStatusLoading = true;
+        try
+        {
+            var mode = await Task.Run(read);
+            OcrGpuPolicyChoice.Visibility = mode is GpuMode.Eco or GpuMode.Standard or GpuMode.Ultimate
+                ? Visibility.Visible : Visibility.Collapsed;
+            OcrGpuStatus.Text = mode switch
+            {
+                GpuMode.Eco => "支持切换 · 当前为集显（Eco）",
+                GpuMode.Standard => "支持切换 · 当前为标准（Standard）",
+                GpuMode.Ultimate => "支持切换 · 当前为独显直连（Ultimate）",
+                GpuMode.AccessDenied => "当前用户无权访问 ASUS 显卡控制接口。可手动切换后重试。",
+                GpuMode.Unknown => "无法确认当前显卡模式。可手动切换后重试。",
+                _ => "未检测到兼容的 ASUS NVIDIA 双显卡模式控制。"
+            };
+        }
+        finally { gpuStatusLoading = false; }
     }
 
     private void OcrPath_Changed(object sender, TextChangedEventArgs e) => ResetOcrTest();
@@ -60,7 +107,10 @@ public partial class MainWindow
         var models = CandidateModels();
         try
         {
-            await TestXiaomiOcr(models, test.Token);
+            await TestXiaomiOcr(models, test.Token, message => _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (ReferenceEquals(ocrModelTest, test) && !test.IsCancellationRequested) OcrModelStatus.Text = message;
+            }));
             if (!ReferenceEquals(ocrModelTest, test)) return;
             verifiedOcrModels = models;
             OcrModelStatus.Text = "测试成功。点击底部“保存设置”启用。";
@@ -81,6 +131,7 @@ public partial class MainWindow
             {
                 ocrModelTest = null;
                 TestOcrModel.IsEnabled = true;
+                _ = RefreshOcrGpuModeAsync();
             }
         }
     }

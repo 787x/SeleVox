@@ -64,7 +64,7 @@ $originalManifest = [IO.File]::ReadAllText($manifest)
 try {
     [IO.File]::WriteAllText($manifest, $originalManifest.Replace('"13.4.1"', '"13.4.2"'))
     Expect-Failure { & (Join-Path $PSScriptRoot 'Test-OcrCudaRelease.ps1') -Directory $ocr } 'version mismatch'
-    [IO.File]::WriteAllText($manifest, ($originalManifest -replace '("workerProtocol"\s*:\s*)1', '${1}2'))
+    [IO.File]::WriteAllText($manifest, ($originalManifest -replace '("workerProtocol"\s*:\s*)2', '${1}1'))
     Expect-Failure { & (Join-Path $PSScriptRoot 'Test-OcrCudaRelease.ps1') -Directory $ocr } 'version mismatch'
 } finally { [IO.File]::WriteAllText($manifest, $originalManifest) }
 $forbidden = Join-Path $PublishDirectory ('test-' + [guid]::NewGuid() + '.GGUF')

@@ -32,6 +32,14 @@ bool available(const char *model) {
 
 uint32_t ocr_abi_version() { return OCR_ABI_VERSION; }
 
+ocr_status ocr_probe(const ocr_options *options) {
+    if (strstr(options->model_path, "invalid")) return OCR_MODEL_ARCH;
+    if (strstr(options->model_path, "probe-abort")) std::abort();
+    if (strstr(options->model_path, "probe-hang")) Sleep(INFINITE);
+    if (strstr(options->model_path, "unavailable") && !available(options->model_path)) return OCR_CUDA_NO_DEVICE;
+    return OCR_OK;
+}
+
 ocr_status ocr_create(const ocr_options *options, ocr_handle *handle) {
     *handle = 0;
     std::fputs("Fixture noise on stdout", stdout);

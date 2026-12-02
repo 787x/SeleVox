@@ -8,8 +8,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = Split-Path $PSScriptRoot
 $nativeSource = Join-Path $repo 'src/SeleVox.Ocr.Native'
-if (!(Select-String -LiteralPath (Join-Path $nativeSource 'ocr.h') -Pattern '^#define OCR_ABI_VERSION 1u$' -Quiet)) {
-    throw 'The release pipeline requires OCR ABI 1'
+if (!(Select-String -LiteralPath (Join-Path $nativeSource 'ocr.h') -Pattern '^#define OCR_ABI_VERSION 2u$' -Quiet)) {
+    throw 'The release pipeline requires OCR ABI 2'
 }
 $work = [IO.Path]::GetFullPath($WorkDirectory)
 $downloads = Join-Path $work 'downloads'
@@ -115,7 +115,7 @@ foreach ($dll in ($dlls + (Get-Item -LiteralPath (Join-Path $stage 'selevox_ocr_
     if ($dll.Name -eq 'cublas64_13.dll' -and 'cublasLt64_13.dll' -notin $imports) { throw 'Missing cuBLASLt import' }
 }
 $exports = dumpbin.exe /exports (Join-Path $stage 'selevox_ocr.dll') | Out-String
-foreach ($name in @('abi_version', 'create', 'recognize', 'cancel', 'destroy', 'error_message', 'free_text')) {
+foreach ($name in @('abi_version', 'probe', 'create', 'recognize', 'cancel', 'destroy', 'error_message', 'free_text')) {
     if ($exports -notmatch "(?m)\socr_$name\s*$") { throw "Missing OCR export ocr_$name" }
 }
 $files = [ordered]@{}
@@ -124,7 +124,7 @@ foreach ($file in Get-ChildItem -LiteralPath $stage -File | Sort-Object Name) {
     Write-Host "$($files[$file.Name])  $($file.Name)  $($file.Length) bytes  $($file.VersionInfo.FileVersion)"
 }
 $commit = git -C $repo rev-parse HEAD
-@{ commit = $commit; llama = $llama; cuda = '13.4.1'; architectures = $architectures; abi = 1; workerProtocol = 1; files = $files } |
+@{ commit = $commit; llama = $llama; cuda = '13.4.1'; architectures = $architectures; abi = 2; workerProtocol = 2; files = $files } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $stage 'runtime.json')
 & (Join-Path $PSScriptRoot 'Test-OcrCudaRelease.ps1') -Directory $stage -ExpectedCommit $commit
 Write-Host "Native build and validation elapsed: $($timer.Elapsed)"

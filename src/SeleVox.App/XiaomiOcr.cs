@@ -22,17 +22,27 @@ internal sealed record OcrModels(string? Model, string? Projector)
     }
 }
 
-internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
+internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gpu = null)
 {
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource shutdown = new();
     private OcrWorker? worker;
     private OcrModels? loaded;
 
-    internal Task<CapturedText> RecognizeAsync(Bitmap image, OcrModels models, CancellationToken token) =>
-        RunAsync(ct => RecognizeCoreAsync(image, models, ct), token);
+    internal Task<CapturedText> RecognizeAsync(Bitmap image, OcrModels models, CancellationToken token,
+        Action<string>? progress = null)
+    {
+        var authorization = gpu?.Authorization ?? 0;
+        return RunAsync(ct => RecognizeCoreAsync(image, models, authorization, progress, ct), token);
+    }
 
-    internal Task TestAsync(OcrModels models, CancellationToken token) => RunAsync(async ct =>
+    internal Task TestAsync(OcrModels models, CancellationToken token, Action<string>? progress = null)
+    {
+        var authorization = gpu?.Authorization ?? 0;
+        return RunAsync(ct => TestCoreAsync(models, authorization, progress, ct), token);
+    }
+
+    private async Task<bool> TestCoreAsync(OcrModels models, int authorization, Action<string>? progress, CancellationToken ct)
     {
         var alreadyLoaded = loaded == models;
         var exit = OcrWorkerExit.Clean;
@@ -45,7 +55,7 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
                 graphics.Clear(Color.White);
                 graphics.DrawString("SeleVox OCR 123", font, Brushes.Black, 24, 32);
             }
-            var result = await RecognizeCoreAsync(image, models, ct).ConfigureAwait(false);
+            var result = await RecognizeCoreAsync(image, models, authorization, progress, ct).ConfigureAwait(false);
             if (!string.Equals(string.Concat(result.Text.Where(c => !char.IsWhiteSpace(c))), "SeleVoxOCR123", StringComparison.OrdinalIgnoreCase))
                 throw new UserFeedbackException("模型未正确识别测试图片，请核对语言模型与 mmproj 是否配对。");
         }
@@ -60,7 +70,7 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
         if (exit == OcrWorkerExit.Forced)
             throw new UserFeedbackException("Xiaomi OCR Worker 释放测试模型超时，已强制关闭，请重试。");
         return true;
-    }, token);
+    }
 
     internal async Task RetireAsync(OcrModels? keep)
     {
@@ -91,11 +101,12 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
         finally { gate.Release(); }
     }
 
-    private async Task<CapturedText> RecognizeCoreAsync(Bitmap bitmap, OcrModels models, CancellationToken token)
+    private async Task<CapturedText> RecognizeCoreAsync(Bitmap bitmap, OcrModels models,
+        int authorization, Action<string>? progress, CancellationToken token)
     {
         models.Validate();
         var rgb = OcrRgb24.FromBitmap(bitmap);
-        await EnsureModelAsync(models, token).ConfigureAwait(false);
+        await EnsureModelAsync(models, authorization, progress, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
 
         (int Status, string Text) result;
@@ -109,7 +120,7 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
 
         // A returned cancellation leaves the ABI handle idle. Device/inference
         // failures can leave CUDA state stale, so retire before the next request.
-        if (result.Status is 2 or 6 or 7 or 9 or 10 or 13)
+        if (result.Status is 2 or 6 or 7 or 9 or 10 or 13 or 14)
             await ReleaseAsync(graceful: false).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         CheckStatus(result.Status);
@@ -119,18 +130,20 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
         return new CapturedText(text, TextSource.ScreenOcr);
     }
 
-    private async Task EnsureModelAsync(OcrModels models, CancellationToken token)
+    private async Task EnsureModelAsync(OcrModels models, int authorization, Action<string>? progress, CancellationToken token)
     {
         if (loaded == models && worker!.IsAlive) return;
         await ReleaseAsync().ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        worker = start is null
-            ? new OcrWorker(Path.Combine(AppContext.BaseDirectory, "OcrCuda", OcrWorker.FileName))
-            : start();
+        progress?.Invoke("正在检查模型文件和 CUDA…");
+        var status = await ProbeAsync(models, token).ConfigureAwait(false);
+        if (gpu is not null)
+            status = await gpu.RecoverAsync(status, authorization, ct => ProbeAsync(models, ct), progress, token).ConfigureAwait(false);
+        CheckStatus(status);
         try
         {
-            await worker.OpenAsync(token).ConfigureAwait(false);
-            var status = await worker.LoadAsync(models, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            progress?.Invoke("正在加载 Xiaomi OCR 模型…");
+            status = await worker!.LoadAsync(models, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             CheckStatus(status);
             loaded = models;
@@ -138,6 +151,31 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
         catch
         {
             await ReleaseAsync(graceful: false).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            throw;
+        }
+    }
+
+    private async Task<int> ProbeAsync(OcrModels models, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        worker = start is null
+            ? new OcrWorker(Path.Combine(AppContext.BaseDirectory, "OcrCuda", OcrWorker.FileName))
+            : start();
+        try
+        {
+            await worker.OpenAsync(token).ConfigureAwait(false);
+            var status = await worker.ProbeAsync(models, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (status == 0) return status;
+            await ReleaseAsync(graceful: false).ConfigureAwait(false);
+            return status;
+        }
+        catch
+        {
+            // If the process could not be reaped, retain ownership and halt this request.
+            if (worker is not null && !worker.StopPending)
+                await ReleaseAsync(graceful: false).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             throw;
         }
@@ -166,7 +204,7 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null)
             3 => "无法读取 Xiaomi OCR 语言 GGUF，请检查文件和磁盘。",
             4 => "语言 GGUF 架构不兼容，请选择 Xiaomi-OCR-0 语言模型。",
             5 => "视觉投影器 mmproj 无效或不兼容，请选择配套文件。",
-            6 => "CUDA 不可用，请检查 NVIDIA GPU 和驱动。",
+            6 or 14 => "CUDA 不可用，请检查 NVIDIA GPU 和驱动。",
             7 => "显存不足，请释放显存或使用兼容的较小 GGUF。",
             9 => "Xiaomi OCR 推理失败，请核对模型配对和 NVIDIA 驱动。",
             10 => "Xiaomi OCR 实例忙，请稍后重试。",

@@ -4,6 +4,7 @@ namespace SeleVox.Core;
 
 public sealed record ApplicationRule(string ExecutablePath, bool AutoSpeak = true, bool AutoAsk = false);
 public sealed record VirtualMicrophoneRoute(string RenderId, string CaptureId, string DriverInstanceId, bool RecordingVerified = false);
+public enum OcrGpuPolicy { Ask = 0, Automatic = 1, Never = 2 }
 public enum OcrEngine { Tesseract = 0, XiaomiCuda = 1 }
 public enum OcrCompletionAction { ShowResult = 0, Read = 1, AskAi = 2 }
 public enum TtsProvider { Windows = 0, Azure = 1, Edge = 2, MiMo = 3, OpenAiCompatible = 4 }
@@ -26,6 +27,7 @@ public sealed record Settings(string? VoiceId = null, double Rate = 1, float Vol
     int StartupSilenceMilliseconds = 100)
 {
     public double AutomaticReadDelaySeconds { get; init; }
+    public OcrGpuPolicy OcrGpuPolicy { get; init; }
     public OcrEngine OcrEngine { get; init; }
     public string? XiaomiModelPath { get; init; }
     public string? XiaomiProjectorPath { get; init; }
@@ -64,7 +66,7 @@ public sealed record Settings(string? VoiceId = null, double Rate = 1, float Vol
                            float.IsFinite(Volume) && Volume is >= 0 and <= 1 && StartupSilenceMilliseconds is >= 0 and <= 250 &&
                            AutomaticReadDelaySeconds is >= 0 and <= 10 && AutomaticReadDelaySeconds * 2 % 1 == 0 &&
                            Enum.IsDefined(LlmReadingStrategy) && ThinkingSettings.IsValid(LlmThinkingProtocol, LlmThinking) &&
-                           PromptPresets.IsValid(CustomPrompts) && Enum.IsDefined(Provider) && Enum.IsDefined(OcrEngine) && Enum.IsDefined(OcrLanguage) && Enum.IsDefined(OcrAction) && EdgePitchHz is >= -100 and <= 100 && EdgeLocaleFilter is not null && AzureRegion is not null &&
+                           PromptPresets.IsValid(CustomPrompts) && Enum.IsDefined(Provider) && Enum.IsDefined(OcrEngine) && Enum.IsDefined(OcrGpuPolicy) && Enum.IsDefined(OcrLanguage) && Enum.IsDefined(OcrAction) && EdgePitchHz is >= -100 and <= 100 && EdgeLocaleFilter is not null && AzureRegion is not null &&
                            NormalizeServiceUrl(LlmBaseUrl) is not null && LlmModel is { Length: <= 200 } && LlmSystemPrompt is { Length: <= 8192 } &&
                            MiMoVoices.Contains(MiMoVoice) && MiMoStyle is { Length: <= 1000 } && MiMoStyleTags.IsValid(MiMoOverallStyles) && !string.IsNullOrWhiteSpace(MiMoModel) && MiMoModel.Length <= 200 &&
                            NormalizeServiceUrl(OpenAiBaseUrl) is not null && !string.IsNullOrWhiteSpace(OpenAiModel) && OpenAiModel.Length <= 200 &&
