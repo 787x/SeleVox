@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using SeleVox.Core;
@@ -85,6 +86,7 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gp
     internal async Task ShutdownAsync()
     {
         shutdown.Cancel();
+        gpu?.Shutdown();
         await RetireAsync(null).ConfigureAwait(false);
     }
 
@@ -109,6 +111,29 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gp
         await EnsureModelAsync(models, authorization, progress, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
 
+        var result = await InferAsync(rgb, token).ConfigureAwait(false);
+        // Eco may begin after the cached-mode check. Only a native device failure
+        // followed by confirmed Eco is eligible for one retry on the original image.
+        if (result.Status is 6 or 13 && gpu is not null && gpu.Authorization == authorization)
+        {
+            var started = Stopwatch.GetTimestamp();
+            if (await gpu.ReadModeAsync(token).ConfigureAwait(false) == GpuMode.Eco)
+            {
+                await LoadFreshModelAsync(models, authorization, progress, token, started).ConfigureAwait(false);
+                result = await InferAsync(rgb, token).ConfigureAwait(false);
+            }
+        }
+
+        token.ThrowIfCancellationRequested();
+        CheckStatus(result.Status);
+        var text = result.Text.ReplaceLineEndings("\n").Trim();
+        if (string.IsNullOrWhiteSpace(text))
+            throw new UserFeedbackException("未识别到文字，请框选清晰的文字后重试。");
+        return new CapturedText(text, TextSource.ScreenOcr);
+    }
+
+    private async Task<(int Status, string Text)> InferAsync(OcrRgb24 rgb, CancellationToken token)
+    {
         (int Status, string Text) result;
         try { result = await worker!.RecognizeAsync(rgb, token).ConfigureAwait(false); }
         catch
@@ -123,25 +148,30 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gp
         if (result.Status is 2 or 6 or 7 or 9 or 10 or 13 or 14)
             await ReleaseAsync(graceful: false).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        CheckStatus(result.Status);
-        var text = result.Text.ReplaceLineEndings("\n").Trim();
-        if (string.IsNullOrWhiteSpace(text))
-            throw new UserFeedbackException("未识别到文字，请框选清晰的文字后重试。");
-        return new CapturedText(text, TextSource.ScreenOcr);
+        return result;
     }
 
     private async Task EnsureModelAsync(OcrModels models, int authorization, Action<string>? progress, CancellationToken token)
     {
-        if (loaded == models && worker!.IsAlive) return;
-        await ReleaseAsync().ConfigureAwait(false);
-        progress?.Invoke("正在检查模型文件和 CUDA…");
-        var status = await ProbeAsync(models, token).ConfigureAwait(false);
-        if (gpu is not null)
-            status = await gpu.RecoverAsync(status, authorization, ct => ProbeAsync(models, ct), progress, token).ConfigureAwait(false);
-        CheckStatus(status);
+        var started = Stopwatch.GetTimestamp();
+        var cached = loaded == models && worker!.IsAlive;
+        if (cached && (gpu is null || await gpu.ReadModeAsync(token).ConfigureAwait(false) != GpuMode.Eco)) return;
+        // A Worker whose GPU was switched off may also hang during graceful teardown.
+        await ReleaseAsync(graceful: !cached).ConfigureAwait(false);
+        await LoadFreshModelAsync(models, authorization, progress, token, started).ConfigureAwait(false);
+    }
+
+    private async Task LoadFreshModelAsync(OcrModels models, int authorization, Action<string>? progress,
+        CancellationToken token, long started)
+    {
         try
         {
+            progress?.Invoke("正在检查模型文件和 CUDA…");
+            var status = gpu is null
+                ? await ProbeAsync(models, token).ConfigureAwait(false)
+                : await gpu.ProbeAndRecoverAsync(authorization, ct => ProbeAsync(models, ct), progress, token, started).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            CheckStatus(status);
             progress?.Invoke("正在加载 Xiaomi OCR 模型…");
             status = await worker!.LoadAsync(models, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -150,7 +180,8 @@ internal sealed class XiaomiOcr(Func<OcrWorker>? start = null, OcrGpuManager? gp
         }
         catch
         {
-            await ReleaseAsync(graceful: false).ConfigureAwait(false);
+            if (worker is not null && !worker.StopPending)
+                await ReleaseAsync(graceful: false).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             throw;
         }

@@ -9,12 +9,12 @@ using Microsoft.Win32.SafeHandles;
 
 namespace SeleVox.App;
 
-internal enum GpuMode { Unsupported, Unknown, AccessDenied, Eco, Standard, Ultimate }
-internal enum GpuSwitchResult { Requested, AlreadyEnabled, Unavailable, AccessDenied, Failed }
+internal enum GpuMode { Unsupported, Unknown, AccessDenied, Eco, Standard, Ultimate, TimedOut }
+internal enum GpuSwitchResult { Requested, AlreadyEnabled, Unavailable, AccessDenied, Failed, TimedOut }
 
 internal interface IOcrGpuControl
 {
-    GpuMode ReadMode();
+    GpuMode ReadMode(CancellationToken token);
     GpuSwitchResult EnableStandard(CancellationToken token);
 }
 
@@ -25,7 +25,7 @@ internal sealed class AsusOcrGpuControl : IOcrGpuControl
     private const string SystemContainer = "{00000000-0000-0000-ffff-ffffffffffff}";
     private const string DisplayClass = "{4d36e968-e325-11ce-bfc1-08002be10318}";
 
-    public GpuMode ReadMode() => Access(false, CancellationToken.None).Mode;
+    public GpuMode ReadMode(CancellationToken token) => Access(false, token).Mode;
     public GpuSwitchResult EnableStandard(CancellationToken token) => Access(true, token).Result;
 
     private static (GpuMode Mode, GpuSwitchResult Result) Access(bool enable, CancellationToken token)
@@ -39,6 +39,7 @@ internal sealed class AsusOcrGpuControl : IOcrGpuControl
                 model.Contains("ROG Ally", StringComparison.OrdinalIgnoreCase) || !HasNvidiaHybridPci())
                 return (GpuMode.Unsupported, GpuSwitchResult.Unavailable);
 
+            token.ThrowIfCancellationRequested();
             using var handle = CreateFileW(@"\\.\ATKACPI", 0xc0000000, 3, 0, 3, 0x80, 0);
             if (handle.IsInvalid)
                 return Marshal.GetLastPInvokeError() switch
@@ -48,7 +49,7 @@ internal sealed class AsusOcrGpuControl : IOcrGpuControl
                     _ => (GpuMode.Unknown, GpuSwitchResult.Failed)
                 };
 
-            return Query(model, enable, (write, endpoint) => Call(handle, write, endpoint), token);
+            return Query(model, enable, (write, endpoint) => Call(handle, write, endpoint, token), token);
         }
         catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException)
         {
@@ -66,7 +67,9 @@ internal sealed class AsusOcrGpuControl : IOcrGpuControl
         var vivo = new[] { "Vivobook", "Zenbook", "ProArt", "EXPERTBOOK", " V16", "ASUSLaptop" }
             .Any(name => model.Contains(name, StringComparison.OrdinalIgnoreCase));
         uint ecoEndpoint = vivo ? 0x00090120u : 0x00090020u;
+        token.ThrowIfCancellationRequested();
         var (eco, ecoError) = call(false, ecoEndpoint);
+        token.ThrowIfCancellationRequested();
         var (mux, muxError) = call(false, vivo ? 0x00090026u : 0x00090016u);
         if (ecoError == AccessDenied || muxError == AccessDenied)
             return (GpuMode.AccessDenied, GpuSwitchResult.AccessDenied);
@@ -119,7 +122,7 @@ internal sealed class AsusOcrGpuControl : IOcrGpuControl
         return false;
     }
 
-    private static (int? Value, int Error) Call(SafeFileHandle handle, bool write, uint endpoint)
+    private static (int? Value, int Error) Call(SafeFileHandle handle, bool write, uint endpoint, CancellationToken token)
     {
         var input = new byte[16];
         var output = new byte[16];
@@ -127,6 +130,7 @@ internal sealed class AsusOcrGpuControl : IOcrGpuControl
         BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(4), 8);
         BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(8), endpoint);
         // Both DSTS and the only permitted DEVS (leave Eco) use zero for the second argument.
+        token.ThrowIfCancellationRequested();
         if (!DeviceIoControl(handle, ControlCode, input, (uint)input.Length, output,
             (uint)output.Length, out var length, 0))
             return (null, Marshal.GetLastPInvokeError());

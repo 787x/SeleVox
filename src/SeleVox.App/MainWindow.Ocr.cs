@@ -8,8 +8,8 @@ public partial class MainWindow
 {
     private CancellationTokenSource? ocrModelTest;
     private OcrModels? verifiedOcrModels;
-    private bool gpuStatusLoading;
-    internal Func<GpuMode>? ReadOcrGpuMode { get; init; }
+    private CancellationTokenSource? gpuStatusRead;
+    internal Func<CancellationToken, Task<GpuMode>>? ReadOcrGpuMode { get; init; }
     internal Func<OcrModels, CancellationToken, Action<string>, Task>? TestXiaomiOcr { get; init; }
 
     private void InitializeOcrSettings(Settings settings)
@@ -20,7 +20,11 @@ public partial class MainWindow
         OcrGpuPolicyChoice.SelectedIndex = (int)settings.OcrGpuPolicy;
         IsVisibleChanged += (_, _) =>
         {
-            if (!IsVisible) CancelOcrModelTest();
+            if (!IsVisible)
+            {
+                CancelOcrModelTest();
+                CancelGpuModeRefresh();
+            }
             else _ = RefreshOcrGpuModeAsync();
         };
         Activated += (_, _) => _ = RefreshOcrGpuModeAsync();
@@ -34,7 +38,11 @@ public partial class MainWindow
         var useXiaomi = OcrEngineChoice.SelectedIndex == (int)OcrEngine.XiaomiCuda;
         XiaomiModelsPanel.Visibility = useXiaomi ? Visibility.Visible : Visibility.Collapsed;
         OcrLanguageChoice.IsEnabled = !useXiaomi;
-        if (!useXiaomi) ResetOcrTest();
+        if (!useXiaomi)
+        {
+            ResetOcrTest();
+            CancelGpuModeRefresh();
+        }
         else _ = RefreshOcrGpuModeAsync();
     }
 
@@ -53,14 +61,23 @@ public partial class MainWindow
         OcrGpuPolicyChoice.IsVisible && OcrGpuPolicyChoice.SelectedIndex >= 0
             ? (OcrGpuPolicy)OcrGpuPolicyChoice.SelectedIndex : savedSettings.OcrGpuPolicy;
 
+    private void CancelGpuModeRefresh()
+    {
+        var current = gpuStatusRead;
+        gpuStatusRead = null;
+        current?.Cancel();
+    }
+
     private async Task RefreshOcrGpuModeAsync()
     {
-        if (gpuStatusLoading || !IsVisible || OcrEngineChoice.SelectedIndex != (int)OcrEngine.XiaomiCuda ||
+        if (gpuStatusRead is not null || !IsVisible || OcrEngineChoice.SelectedIndex != (int)OcrEngine.XiaomiCuda ||
             ReadOcrGpuMode is not { } read) return;
-        gpuStatusLoading = true;
+        using var request = new CancellationTokenSource();
+        gpuStatusRead = request;
         try
         {
-            var mode = await Task.Run(read);
+            var mode = await read(request.Token);
+            if (!ReferenceEquals(gpuStatusRead, request)) return;
             OcrGpuPolicyChoice.Visibility = mode is GpuMode.Eco or GpuMode.Standard or GpuMode.Ultimate
                 ? Visibility.Visible : Visibility.Collapsed;
             OcrGpuStatus.Text = mode switch
@@ -69,11 +86,16 @@ public partial class MainWindow
                 GpuMode.Standard => "支持切换 · 当前为标准（Standard）",
                 GpuMode.Ultimate => "支持切换 · 当前为独显直连（Ultimate）",
                 GpuMode.AccessDenied => "当前用户无权访问 ASUS 显卡控制接口。可手动切换后重试。",
+                GpuMode.TimedOut => "读取 ASUS 显卡模式超时。固件返回后可重新打开设置刷新。",
                 GpuMode.Unknown => "无法确认当前显卡模式。可手动切换后重试。",
                 _ => "未检测到兼容的 ASUS NVIDIA 双显卡模式控制。"
             };
         }
-        finally { gpuStatusLoading = false; }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(gpuStatusRead, request)) gpuStatusRead = null;
+        }
     }
 
     private void OcrPath_Changed(object sender, TextChangedEventArgs e) => ResetOcrTest();

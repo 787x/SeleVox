@@ -22,14 +22,14 @@ public partial class App : System.Windows.Application
     private OcrFollowUp? ocrFollowUp;
     private long ocrEpoch;
     private readonly XiaomiOcr xiaomiOcr;
-    private readonly IOcrGpuControl ocrGpuControl = new AsusOcrGpuControl();
+    private readonly OcrGpuManager ocrGpu;
     private volatile OcrGpuPolicy savedGpuPolicy;
     private readonly ScreenOcr ocr;
 
     public App()
     {
-        var gpu = new OcrGpuManager(ocrGpuControl, () => savedGpuPolicy, ConfirmOcrGpuAsync, RememberOcrGpuAsync);
-        xiaomiOcr = new(gpu: gpu);
+        ocrGpu = new OcrGpuManager(new AsusOcrGpuControl(), () => savedGpuPolicy, ConfirmOcrGpuAsync, RememberOcrGpuAsync);
+        xiaomiOcr = new(gpu: ocrGpu);
         ocr = new(new LocalOcr(), xiaomiOcr);
     }
     private readonly SemaphoreSlim ocrGate = new(1, 1);
@@ -69,7 +69,7 @@ public partial class App : System.Windows.Application
         questionSession = new QuestionSession(chat.GenerateAsync,
             (text, options) => reading.ReadSentenceAsync(text, options, CancellationToken.None), reading.Stop, reading.ReadSentenceAsync);
         settingsWindow = new MainWindow(settings, SaveSettings, () => reading.TogglePause(), StopReading, ExitApplication, AddForegroundApplicationAsync, CancelAutomaticReading)
-        { TestXiaomiOcr = xiaomiOcr.TestAsync, ReadOcrGpuMode = ocrGpuControl.ReadMode };
+        { TestXiaomiOcr = xiaomiOcr.TestAsync, ReadOcrGpuMode = ocrGpu.ReadModeAsync };
         settingsWindow.LlmCredentialsChanged = () => { InvalidateSelectionAction(); questionSession.Cancel(); };
         settingsWindow.OpenAudioWorkbench = ShowAudioWorkbench;
         MainWindow = settingsWindow;

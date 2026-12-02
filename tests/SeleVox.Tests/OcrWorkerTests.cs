@@ -46,6 +46,113 @@ public sealed class OcrWorkerTests : IAsyncDisposable
         return worker;
     }
 
+    [OcrWorkerTheory]
+    [InlineData(OcrGpuPolicy.Ask, true, false)]
+    [InlineData(OcrGpuPolicy.Automatic, true, false)]
+    [InlineData(OcrGpuPolicy.Never, false, false)]
+    [InlineData(OcrGpuPolicy.Ask, false, false)]
+    [InlineData(OcrGpuPolicy.Automatic, true, true)]
+    public async Task FirstRequestAfterExternalEcoRetiresCachedWorker(OcrGpuPolicy policy, bool accept, bool modelTest)
+    {
+        var models = Models("cached-unavailable");
+        File.WriteAllText(models.Model!, "1");
+        var control = new GpuFixture { Mode = GpuMode.Standard };
+        var prompts = 0;
+        var original = default(Process);
+        control.OnWrite = () =>
+        {
+            Assert.True(original!.HasExited);
+            File.WriteAllText(models.Model!, "1");
+        };
+        var manager = new OcrGpuManager(control, () => policy, _ =>
+        {
+            prompts++;
+            Assert.True(original!.HasExited);
+            Assert.Equal(2, children.Count);
+            Assert.All(children, child => Assert.True(child.HasExited));
+            return Task.FromResult(accept ? OcrGpuConsent.Continue : OcrGpuConsent.Cancel);
+        }, _ => Task.CompletedTask);
+        await using var shutdown = new EngineScope(new XiaomiOcr(StartWorker, manager));
+        using var image = Pixel(0);
+        var expected = await shutdown.Engine.RecognizeAsync(image, models, default);
+        original = Assert.Single(children);
+        Assert.Equal(expected, await shutdown.Engine.RecognizeAsync(image, models, default));
+        Assert.Same(original, Assert.Single(children));
+
+        control.Mode = GpuMode.Eco;
+        File.WriteAllText(models.Model!, "0");
+        if (modelTest) await shutdown.Engine.TestAsync(models, default);
+        else if (accept) Assert.Equal(expected, await shutdown.Engine.RecognizeAsync(image, models, default));
+        else if (policy == OcrGpuPolicy.Never)
+            await Assert.ThrowsAsync<UserFeedbackException>(() => shutdown.Engine.RecognizeAsync(image, models, default));
+        else await Assert.ThrowsAnyAsync<OperationCanceledException>(() => shutdown.Engine.RecognizeAsync(image, models, default));
+
+        Assert.False(File.Exists(models.Model! + ".stale"));
+        Assert.True(original.HasExited);
+        Assert.Equal(policy == OcrGpuPolicy.Ask ? 1 : 0, prompts);
+        Assert.Equal(accept ? 1 : 0, control.Writes);
+        Assert.Equal(accept ? 3 : 2, children.Count);
+        Assert.Equal(!accept, children[^1].HasExited);
+    }
+
+    [OcrWorkerTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public async Task CachedWorkerContinuesWhenModeDoesNotConfirmEco(int mode)
+    {
+        var control = new GpuFixture { Mode = (GpuMode)mode };
+        var manager = new OcrGpuManager(control, () => OcrGpuPolicy.Ask, _ => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        await using var shutdown = new EngineScope(new XiaomiOcr(StartWorker, manager));
+        var models = Models("saved");
+        using var image = Pixel(0);
+        var expected = await shutdown.Engine.RecognizeAsync(image, models, default);
+        Assert.Equal(expected, await shutdown.Engine.RecognizeAsync(image, models, default));
+        Assert.False(Assert.Single(children).HasExited);
+        Assert.Equal(0, control.Writes);
+    }
+
+    [OcrWorkerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeviceLossAfterModeCheckRetriesAtMostOnce(bool loseAgain)
+    {
+        var models = Models("cached-unavailable");
+        File.WriteAllText(models.Model!, "1");
+        var control = new GpuFixture { Mode = GpuMode.Standard };
+        control.OnWrite = () => File.WriteAllText(models.Model!, "1");
+        var manager = new OcrGpuManager(control, () => OcrGpuPolicy.Automatic,
+            _ => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        await using var shutdown = new EngineScope(new XiaomiOcr(StartWorker, manager));
+        using var image = Pixel(0);
+        var expected = await shutdown.Engine.RecognizeAsync(image, models, default);
+        var original = Assert.Single(children);
+        control.OnRead = () =>
+        {
+            control.OnRead = null;
+            control.Mode = GpuMode.Eco;
+            File.WriteAllText(models.Model!, "0");
+        };
+        var next = shutdown.Engine.RecognizeAsync(image, models, default, message =>
+        {
+            if (loseAgain && message.StartsWith("正在加载") && control.Writes == 1)
+            {
+                // This time loss precedes Load. Its native device error must end the request.
+                control.Mode = GpuMode.Eco;
+                File.WriteAllText(models.Model!, "0");
+            }
+        });
+        if (loseAgain) await Assert.ThrowsAsync<UserFeedbackException>(() => next);
+        else Assert.Equal(expected, await next);
+        Assert.True(File.Exists(models.Model! + ".stale"));
+        Assert.True(original.HasExited);
+        Assert.Equal(1, control.Writes);
+        Assert.Equal(3, children.Count);
+        Assert.Equal(loseAgain, children[^1].HasExited);
+    }
+
     [OcrWorkerFact]
     public async Task GpuRecoveryReapsFailedProbesAndReusesSuccessfulWorker()
     {
@@ -112,11 +219,21 @@ public sealed class OcrWorkerTests : IAsyncDisposable
     private sealed class GpuFixture : IOcrGpuControl
     {
         internal int Writes { get; private set; }
-        public GpuMode ReadMode() => Writes == 0 ? GpuMode.Eco : GpuMode.Standard;
+        internal GpuMode Mode { get; set; } = GpuMode.Eco;
+        internal Action? OnRead { get; set; }
+        internal Action? OnWrite { get; set; }
+        public GpuMode ReadMode(CancellationToken token)
+        {
+            var observed = Mode;
+            OnRead?.Invoke();
+            return observed;
+        }
         public GpuSwitchResult EnableStandard(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             Writes++;
+            OnWrite?.Invoke();
+            Mode = GpuMode.Standard;
             return GpuSwitchResult.Requested;
         }
     }

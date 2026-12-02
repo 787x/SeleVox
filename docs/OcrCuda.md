@@ -79,7 +79,11 @@ Remove-Item Env:CUDA_VISIBLE_DEVICES
 
 支持范围为能通过 ATKACPI 读到有效 GPU Eco/MUX 状态、且 Windows 保留了内置 ASUS NVIDIA PCI 显示适配器与 Intel/AMD 显示适配器记录的 ASUS 混合显卡设备。Eco 可以隐藏已安装的 NVIDIA 设备。全新系统若尚未安装独显驱动、PCI 设备记录不可访问、固件端点无法确定或当前用户无权访问接口，需手动切换后重试。台式机和其他设备仍可直接使用兼容的 CUDA 运行时。实机验证见 [PR 40 验证记录](../verification/OcrCudaGpuManagement.md)。
 
-SeleVox 仅请求退出 Eco。切换可能增加耗电或造成短暂闪屏，OCR 完成或取消后不会自动关闭独显。固件进入 Standard 后，等待以独立 Worker 实际完成 CUDA 探测为准，等待和回收共用约 30 秒。取消后结束等待和识别，已送达的固件指令可能完成。驱动恢复较慢时，可在独显可用后重试。若 G-Helper 或 Armoury Crate 的策略重新关闭独显，本次任务不会反复开启。Standard 和 Ultimate 模式均不修改 MUX。SeleVox 不需要 G-Helper，无需提升整个进程权限。
+SeleVox 仅请求退出 Eco。每次复用已加载 Worker 前先读取显卡模式。确认外部已切至 Eco 时，会先回收旧 Worker，再用新 Worker 探测 CUDA，按已保存策略继续处理原截图或测试图片。模式未知、无法读取或读取超时时，现有 Worker 仍可正常处理请求。检查后若推理报告设备不可用或失效，且此时确认处于 Eco，可用原图重新探测并恢复一次。普通推理错误、进程崩溃和推理超时保留原反馈。
+
+设置页和 OCR 共用同一条 ACPI 访问通道。每次读状态最多等待 1 秒，包括等候上一条指令。切换前复查与固件写入合计最多等待 20 秒，并受约 30 秒的整体恢复预算约束。预算还包含初次探测、轮询、CUDA 就绪和 Worker 回收，用户确认、模型加载及正常推理另计。超时或取消会结束当前等待。底层指令若仍在运行，它会继续占用访问通道，直到真正返回。迟到结果不会触发后续写入。已经送达的切换指令可能完成，OCR 不会自动切回 Eco。
+
+切换可能增加耗电或造成短暂闪屏。驱动恢复较慢时，可在独显可用后重试。若 G-Helper 或 Armoury Crate 的策略重新关闭独显，本次任务不会反复开启。Standard 和 Ultimate 模式均不修改 MUX。SeleVox 不需要 G-Helper，无需提升整个进程权限。
 
 ### ASUS 控制代码来源
 

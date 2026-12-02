@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace {
 std::atomic<bool> cancelled{false};
@@ -12,6 +13,7 @@ HANDLE entered_load, entered_inference;
 enum class Cleanup { normal, fail, abort, hang };
 Cleanup cleanup;
 bool wrong_text;
+std::string cached_model;
 
 HANDLE signal_entry(const wchar_t *operation) {
     wchar_t name[128];
@@ -54,6 +56,7 @@ ocr_status ocr_create(const ocr_options *options, ocr_handle *handle) {
     if (strstr(options->model_path, "destroy-fail")) cleanup = Cleanup::fail;
     if (strstr(options->model_path, "destroy-abort")) cleanup = Cleanup::abort;
     if (strstr(options->model_path, "destroy-hang")) cleanup = Cleanup::hang;
+    if (strstr(options->model_path, "cached-unavailable")) cached_model = options->model_path;
     wrong_text = strstr(options->model_path, "wrong-text") != nullptr;
     *handle = 1;
     return OCR_OK;
@@ -62,6 +65,15 @@ ocr_status ocr_create(const ocr_options *options, ocr_handle *handle) {
 ocr_status ocr_recognize(ocr_handle handle, const ocr_image *image, char **text) {
     if (handle != 1) return OCR_INVALID_HANDLE;
     *text = nullptr;
+    if (!cached_model.empty() && !available(cached_model.c_str())) {
+        auto marker = cached_model + ".stale";
+        wchar_t path[32768];
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, marker.c_str(), -1, path, ARRAYSIZE(path))) {
+            FILE *file = nullptr;
+            if (!_wfopen_s(&file, path, L"wb")) std::fclose(file);
+        }
+        return OCR_CUDA_UNAVAILABLE;
+    }
     switch (image->pixels[0]) {
     case 1: std::abort();
     case 2: Sleep(INFINITE); break;
