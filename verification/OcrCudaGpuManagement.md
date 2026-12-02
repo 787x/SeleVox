@@ -47,6 +47,7 @@
 | 场景 | 本轮观察 |
 |---|---|
 | 已缓存模型，外部切至 Eco 后第一次 OCR，询问策略 | Standard 先识别真实桌面裁剪图，加载 Worker PID 2704。外部 Eco 返回 1，模式读回为 Eco，旧 Worker 仍存活。宿主 PID 25984 不变。第一次请求提示一次，确认后约 13.7 秒 CUDA 就绪，约 15.1 秒由新 Worker PID 22544 识别切换前原截图。后续 Standard 请求复用模型，退出后 Worker 全部退出，模式为 Standard。 |
+| 已缓存模型，外部切至 Eco 后第一次 OCR，自动策略 | 独立的一轮实机宿主 PID 29460，从 Standard 加载 Worker PID 30376。外部 Eco 返回 1，旧 Worker 仍在。首次请求无弹窗，约 13.7 秒 CUDA 就绪、约 15.1 秒由 Worker PID 10012 识别原截图。退出时为 Standard，无残留 Worker。 |
 
 该实机宿主从真实桌面截图中按坐标裁剪并调用生产 OCR，未通过 SeleVox 全局热键或鼠标框选。真实热键和鼠标操作、OCR 自动复制/朗读/问 AI、Ultimate、三轮完整切换及外部电源策略竞争仍需在独立实机场景验收。剩余步骤见上文。
 
