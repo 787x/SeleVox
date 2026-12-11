@@ -23,3 +23,5 @@ foreach ($name in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
 $destination = Join-Path $output 'OcrCuda'
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 foreach ($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination $destination }
+
+& (Join-Path $PSScriptRoot 'Test-OcrCudaWorker.ps1') -Directory $destination

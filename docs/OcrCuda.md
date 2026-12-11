@@ -40,9 +40,9 @@ foreach ($output in @($app, $test)) {
 
 ## Worker、GPU 恢复与取消
 
-WPF 主进程在首次 Xiaomi 模型测试或识别时启动 Windows x64 原生 Worker。默认 Tesseract 路径无需启动 Worker。Worker 加载同目录的 ABI 1 DLL，维护一个模型句柄，负责模型加载、推理、取消和释放。同一模型组合的连续识别复用已加载的模型。窗口关闭会取消进行中的模型测试，切换已保存的模型或引擎会释放旧模型。
+WPF 主进程在首次 Xiaomi 模型测试或识别时启动 Windows x64 原生 Worker。默认 Tesseract 路径无需启动 Worker。Worker 加载同目录的 ABI 2 DLL，维护一个模型句柄，负责模型加载、推理、取消和释放。同一模型组合的连续识别复用已加载的模型。窗口关闭会取消进行中的模型测试，切换已保存的模型或引擎会释放旧模型。
 
-父子进程通过私有的重定向二进制管道传输 UTF-8 路径、紧密排列的 RGB24 和 UTF-8 结果。IPC 协议版本为 1。每帧使用 20 字节小端头，包含 32 位魔数 `0x584f5653`、协议版本、操作码、非零请求编号和载荷长度。操作码 1 至 4 分别是握手、加载、识别和取消。加载载荷是以 NUL 分隔的两个 UTF-8 路径。取消载荷为空，复用活动请求编号。响应保留请求编号，操作码置最高位，载荷以 32 位状态开头。图像载荷以宽、高和 stride 开头，最长边 8192、总面积 32 Mi 像素，stride 必须等于宽乘 3。结果正文上限为 1 MiB。截图和结果通过管道传输，原生日志输出被丢弃。
+父子进程通过私有的重定向二进制管道传输 UTF-8 路径、紧密排列的 RGB24 和 UTF-8 结果。IPC 协议版本为 2。每帧使用 20 字节小端头，包含 32 位魔数 `0x584f5653`、协议版本、操作码、非零请求编号和载荷长度。操作码 1 至 5 分别是握手、加载、识别、取消和探测。加载和探测载荷都是以 NUL 分隔的两个 UTF-8 路径。取消载荷为空，复用活动请求编号。响应保留请求编号，操作码置最高位，载荷以 32 位状态开头。图像载荷以宽、高和 stride 开头，最长边 8192、总面积 32 Mi 像素，stride 必须等于宽乘 3。结果正文上限为 1 MiB。截图和结果通过管道传输，原生日志输出被丢弃。
 
 设备不可用、CUDA 初始化或上下文失效、显存不足、模型错误、进程异常退出、通信或运行时问题和超时分别有提示。Worker 在每次识别前检查 CUDA 设备，设备错误或异常退出会使当前 Worker 失效。恢复独显后，再次点击“测试模型”或重新框选即可请求启动新 Worker。已保存的引擎和模型路径继续生效。失败的请求结束后由用户重新发起。
 
@@ -73,6 +73,22 @@ dotnet test tests/SeleVox.Tests -c Release --no-build --filter 'FullyQualifiedNa
 Remove-Item Env:CUDA_VISIBLE_DEVICES
 ```
 
+## CUDA 显卡自动管理
+
+仅在实际执行 Xiaomi 模型测试或完成屏幕框选后触发。初次使用和旧配置默认为「询问是否切换到标准模式」。用户可保存「自动切换到标准模式」或「不切换」。确认框的「以后需要 CUDA 时自动切换」默认不勾选，确认时只立即保存这一项策略。模型测试使用候选文件，硬件授权始终取自已保存策略。
+
+支持范围为能通过 ATKACPI 读到有效 GPU Eco/MUX 状态、且 Windows 保留了内置 ASUS NVIDIA PCI 显示适配器与 Intel/AMD 显示适配器记录的 ASUS 混合显卡设备。Eco 可以隐藏已安装的 NVIDIA 设备。全新系统若尚未安装独显驱动、PCI 设备记录不可访问、固件端点无法确定或当前用户无权访问接口，需手动切换后重试。台式机和其他设备仍可直接使用兼容的 CUDA 运行时。实机验证见 [PR 40 验证记录](../verification/OcrCudaGpuManagement.md)。
+
+SeleVox 仅请求退出 Eco。每次复用已加载 Worker 前先读取显卡模式。确认外部已切至 Eco 时，会先回收旧 Worker，再用新 Worker 探测 CUDA，按已保存策略继续处理原截图或测试图片。模式未知、无法读取或读取超时时，现有 Worker 仍可正常处理请求。检查后若推理报告设备不可用或失效，且此时确认处于 Eco，可用原图重新探测并恢复一次。普通推理错误、进程崩溃和推理超时保留原反馈。
+
+设置页和 OCR 共用同一条 ACPI 访问通道。每次读状态最多等待 1 秒，包括等候上一条指令。切换前复查与固件写入合计最多等待 20 秒，并受约 30 秒的整体恢复预算约束。预算还包含初次探测、轮询、CUDA 就绪和 Worker 回收，用户确认、模型加载及正常推理另计。超时或取消会结束当前等待。底层指令若仍在运行，它会继续占用访问通道，直到真正返回。迟到结果不会触发后续写入。已经送达的切换指令可能完成，OCR 不会自动切回 Eco。
+
+切换可能增加耗电或造成短暂闪屏。驱动恢复较慢时，可在独显可用后重试。若 G-Helper 或 Armoury Crate 的策略重新关闭独显，本次任务不会反复开启。Standard 和 Ultimate 模式均不修改 MUX。SeleVox 不需要 G-Helper，无需提升整个进程权限。
+
+### ASUS 控制代码来源
+
+ASUS ACPI 调用和显卡状态约定由 Serge 与贡献者的 G-Helper 改编，参考提交 `f4b1435fecdee4b6bf4e9c0efa1d25944a8237b6` 的 `AsusACPI.cs`、`GPUModeControl.cs` 与 `AppConfig.cs`。复用范围包括 ATKACPI 请求布局、DSTS/DEVS 方法、Eco/MUX 端点及按机型系列选取端点的规则。SeleVox 增加了 Win32 返回长度及权限检查、PCI 设备验证、单向写入边界和独立 CUDA 就绪等待。代码以 GPL-3.0 发布，许可全文随项目提供。[上游源码](https://github.com/seerge/g-helper/tree/f4b1435fecdee4b6bf4e9c0efa1d25944a8237b6/app) · [GPL-3.0](../LICENSE)
+
 ## 模型和预算
 
 固定 [llama.cpp b10568](https://github.com/ggml-org/llama.cpp/tree/873e5d8e39feb34a376e0efd01bf3f665dfffeb5)，提交 `873e5d8e39feb34a376e0efd01bf3f665dfffeb5`。[社区转换说明](https://github.com/xzl01/Xiaomi-OCR-0-GGUF) 使用了该标签，且该提交的 libmtmd 支持显式指定 CUDA 设备。使用 [小米官方纯文本提示与非思考配置](https://github.com/xiaomi-research/Xiaomi-OCR-0/blob/main/evaluation_pipeline/e2e_img2md.py)，按已验证的 Qwen3.5 对话前缀和贪心解码生成。换行保真度取决于模型。
@@ -81,9 +97,9 @@ Remove-Item Env:CUDA_VISIBLE_DEVICES
 
 CUDA0 用于语言层、视觉计算及 KV 缓存卸载。上游调度器仍可用 CPU 完成图像预处理、分词及少量算子。默认上下文 8192 token、视觉上限 4096 token、输出预算 3072 token。libmtmd 处理视觉缩放和位置编码。输入最长边 8192 像素、总面积最多 32 Mi 像素。纯色图片返回空文本。超过 token 预算返回 `OCR_LIMIT`，取消和错误均丢弃部分文本。
 
-## 原生 ABI 1
+## 原生 ABI 2
 
-[C 头文件](../src/SeleVox.Ocr.Native/ocr.h) 定义 7 个 cdecl 函数。ABI 1 保留原有函数签名、结构布局和既有状态值，新增状态 13 表示 CUDA 初始化失败或设备上下文失效。两个结构体使用默认 x64 顺序布局和对齐，options 为 32 字节，image 为 40 字节。填入实际结构大小及 ABI 版本，选项的 token 字段传 0 采用默认值。模型路径为 NUL 结尾 UTF-8，创建返回后即可释放路径缓冲区。
+[C 头文件](../src/SeleVox.Ocr.Native/ocr.h) 定义 8 个 cdecl 函数。ABI 2 保留已有签名、布局和状态值。新增 `ocr_probe` 读取 GGUF 元数据并检查 CUDA 设备、上下文及显存，无需加载权重。状态 13 表示驱动或上下文初始化失败，状态 14 表示探测时未发现 CUDA 设备。旧版 Worker、DLL 和新版组件必须成套更新。两个结构体使用默认 x64 顺序布局和对齐，options 为 32 字节，image 为 40 字节。填入实际结构大小及 ABI 版本，选项的 token 字段传 0 采用默认值。模型路径为 NUL 结尾 UTF-8，创建返回后即可释放路径缓冲区。
 
 Worker 同步调用 `ocr_create` 和 `ocr_recognize`。识别返回前调用方保留 RGB24 缓冲区。成功输出由调用方用 `ocr_free_text` 释放，失败输出指针为零。调用方可使用 `ocr_error_message` 读取静态说明。
 

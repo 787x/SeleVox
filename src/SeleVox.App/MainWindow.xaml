@@ -30,6 +30,14 @@
                     <Button DockPanel.Dock="Right" Content="浏览…" Click="BrowseOcrProjector_Click" Padding="12,3" Margin="8,0,0,0" AutomationProperties.Name="浏览视觉投影器"/>
                     <TextBox x:Name="XiaomiProjectorPath" TextChanged="OcrPath_Changed"/>
                 </DockPanel>
+                <TextBlock Text="CUDA 显卡自动管理" Margin="0,0,0,4"/>
+                <TextBlock x:Name="OcrGpuStatus" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                <ComboBox x:Name="OcrGpuPolicyChoice" Visibility="Collapsed" Margin="0,0,0,8"
+                          AutomationProperties.Name="CUDA 显卡自动管理">
+                    <ComboBoxItem Content="询问是否切换到标准模式（默认）"/>
+                    <ComboBoxItem Content="自动切换到标准模式"/>
+                    <ComboBoxItem Content="不切换"/>
+                </ComboBox>
                 <Button x:Name="TestOcrModel" Content="测试模型" Click="TestOcrModel_Click" HorizontalAlignment="Left" Padding="12,4"/>
                 <TextBlock x:Name="OcrModelStatus" TextWrapping="Wrap" Margin="0,6,0,0"/>
             </StackPanel>

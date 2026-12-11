@@ -11,6 +11,11 @@ NVIDIA CUDA 13.4 Update 1 组件包括链接到引擎中的 CUDA Runtime，
 随包附带的 Microsoft Visual C++ x64 运行库与 Tesseract 使用的文件相同。
 来源和 Microsoft 条款见程序根目录的 OcrRuntime。
 
+ASUS 显卡控制由 G-Helper（Serge 与贡献者）的 ATKACPI 调用及显卡状态规则改编。
+上游提交 f4b1435fecdee4b6bf4e9c0efa1d25944a8237b6，采用 GPLv3。
+https://github.com/seerge/g-helper/tree/f4b1435fecdee4b6bf4e9c0efa1d25944a8237b6
+SeleVox 对应源码见 https://github.com/787x/SeleVox 。
+
 以下为固定 llama.cpp 提交中的第三方声明原文。
 
 --- vendor/hash/xxhash/LICENSE ---

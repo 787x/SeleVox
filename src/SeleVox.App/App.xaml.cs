@@ -21,10 +21,17 @@ public partial class App : System.Windows.Application
     private readonly TextCaptureOperation ocrOperation = new();
     private OcrFollowUp? ocrFollowUp;
     private long ocrEpoch;
-    private readonly XiaomiOcr xiaomiOcr = new();
+    private readonly XiaomiOcr xiaomiOcr;
+    private readonly OcrGpuManager ocrGpu;
+    private volatile OcrGpuPolicy savedGpuPolicy;
     private readonly ScreenOcr ocr;
 
-    public App() => ocr = new(new LocalOcr(), xiaomiOcr);
+    public App()
+    {
+        ocrGpu = new OcrGpuManager(new AsusOcrGpuControl(), () => savedGpuPolicy, ConfirmOcrGpuAsync, RememberOcrGpuAsync);
+        xiaomiOcr = new(gpu: ocrGpu);
+        ocr = new(new LocalOcr(), xiaomiOcr);
+    }
     private readonly SemaphoreSlim ocrGate = new(1, 1);
     private OcrResultWindow? ocrResult;
     private QuestionSession? questionSession;
@@ -49,7 +56,7 @@ public partial class App : System.Windows.Application
         }
         instance = new SingleInstance(showExisting: !SingleInstance.IsBackground(e.Args));
         if (!instance.IsFirst) { Shutdown(); return; }
-        var loaded = store.Load(); settings = loaded.Settings;
+        var loaded = store.Load(); settings = loaded.Settings; savedGpuPolicy = settings.OcrGpuPolicy;
         var speech = new SpeechAudio();
         reading = new ReadingSession(speech, speech);
         agentExecution = new(reading, speech, () => settings,
@@ -62,7 +69,7 @@ public partial class App : System.Windows.Application
         questionSession = new QuestionSession(chat.GenerateAsync,
             (text, options) => reading.ReadSentenceAsync(text, options, CancellationToken.None), reading.Stop, reading.ReadSentenceAsync);
         settingsWindow = new MainWindow(settings, SaveSettings, () => reading.TogglePause(), StopReading, ExitApplication, AddForegroundApplicationAsync, CancelAutomaticReading)
-        { TestXiaomiOcr = xiaomiOcr.TestAsync };
+        { TestXiaomiOcr = xiaomiOcr.TestAsync, ReadOcrGpuMode = ocrGpu.ReadModeAsync };
         settingsWindow.LlmCredentialsChanged = () => { InvalidateSelectionAction(); questionSession.Cancel(); };
         settingsWindow.OpenAudioWorkbench = ShowAudioWorkbench;
         MainWindow = settingsWindow;
@@ -200,15 +207,18 @@ public partial class App : System.Windows.Application
                 settings.AllowsAutomaticProvider && !updated.AllowsAutomaticProvider || updated.Provider != settings.Provider;
             var virtualRouteChanged = settings.VirtualMicrophoneEnabled &&
                 (!updated.VirtualMicrophoneEnabled || updated.VirtualMicrophone != settings.VirtualMicrophone);
+            var gpuPolicyChanged = updated.OcrGpuPolicy != settings.OcrGpuPolicy;
             var ocrChanged = updated.OcrEngine != settings.OcrEngine || OcrModels.From(updated) != OcrModels.From(settings);
             StartupRegistration.ApplyAndSave(updated.StartWithWindows, () => store.Save(updated)); settings = updated;
             ocrFollowUp?.CancelPendingDelayedRead();
-            if (ocrChanged)
+            savedGpuPolicy = settings.OcrGpuPolicy;
+            if (gpuPolicyChanged) settingsWindow?.CancelOcrModelTest();
+            if (ocrChanged || gpuPolicyChanged)
             {
                 InvalidateOcrFollowUp();
                 ocrOperation.Cancel();
                 questionSession?.CancelOcr();
-                _ = RetireXiaomiAsync(updated.OcrEngine == OcrEngine.XiaomiCuda ? OcrModels.From(updated) : null);
+                if (ocrChanged) _ = RetireXiaomiAsync(updated.OcrEngine == OcrEngine.XiaomiCuda ? OcrModels.From(updated) : null);
             }
             // Do not leave a previously enabled route injecting old audio after saving Disable.
             if (virtualRouteChanged) StopReading();
@@ -308,6 +318,7 @@ public partial class App : System.Windows.Application
     private void StopReading()
     {
         settingsWindow?.CancelVirtualMicrophoneTest();
+        settingsWindow?.CancelOcrModelTest();
         agentExecution?.CancelAll();
         audioWorkbench?.CancelGeneration();
         if (ocrOperation.IsActive) settingsWindow?.SetNotice("屏幕 OCR 已取消。");
@@ -420,7 +431,12 @@ public partial class App : System.Windows.Application
                     {
                         token.ThrowIfCancellationRequested();
                         settingsWindow?.SetNotice("正在离线识别屏幕文字… Ctrl+Alt+X 可取消。");
-                        return await ocr.RecognizeAsync(image, snapshot, token).ConfigureAwait(false);
+                        using var progress = new OcrProgressWindow(Dispatcher, token, () =>
+                        {
+                            settingsWindow?.SetNotice("屏幕 OCR 已取消。");
+                            ocrOperation.Cancel();
+                        });
+                        return await ocr.RecognizeAsync(image, snapshot, token, progress.Report);
                     }
                 }
                 finally { ocrGate.Release(); }
@@ -470,7 +486,7 @@ public partial class App : System.Windows.Application
     {
         var snapshot = followUp.Snapshot;
         if (snapshot.OcrAction == OcrCompletionAction.ShowResult && !snapshot.CopyOcrResult) return;
-        bool Current() => !exiting && epoch == ocrEpoch && !token.IsCancellationRequested && OnlyLlmAutoReadChanged(snapshot, settings);
+        bool Current() => !exiting && epoch == ocrEpoch && !token.IsCancellationRequested && OnlyLlmAutoReadChanged(snapshot with { OcrGpuPolicy = settings.OcrGpuPolicy }, settings);
         try
         {
             if (!Current())
@@ -561,6 +577,26 @@ public partial class App : System.Windows.Application
         return SaveSettings(settings with { Applications = rules });
     }
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e) { exiting = true; base.OnSessionEnding(e); }
+    private Task<OcrGpuConsent> ConfirmOcrGpuAsync(CancellationToken token) =>
+        Dispatcher.InvokeAsync(() => OcrGpuDialog.ShowAsync(settingsWindow, token), cancellationToken: token,
+            priority: System.Windows.Threading.DispatcherPriority.Normal).Task.Unwrap();
+
+    private Task RememberOcrGpuAsync(CancellationToken token) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (exiting) throw new OperationCanceledException();
+            var updated = settings with { OcrGpuPolicy = OcrGpuPolicy.Automatic };
+            try { store.Save(updated); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new UserFeedbackException("无法保存 CUDA 自动切换设置，请检查设置文件权限后重试。");
+            }
+            settings = updated;
+            savedGpuPolicy = updated.OcrGpuPolicy;
+            settingsWindow?.RememberOcrGpuPolicy();
+        }, cancellationToken: token, priority: System.Windows.Threading.DispatcherPriority.Normal).Task;
+
     private async Task RetireXiaomiAsync(OcrModels? keep)
     {
         try { await xiaomiOcr.RetireAsync(keep); }

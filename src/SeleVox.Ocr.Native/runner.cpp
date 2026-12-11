@@ -120,7 +120,7 @@ void self_test() {
     require(ocr_recognize(123, &image, &text.value) == OCR_INVALID_ARGUMENT, "Oversize RGB buffer");
     require(ocr_cancel(123) == OCR_INVALID_HANDLE && ocr_destroy(123) == OCR_INVALID_HANDLE &&
         ocr_destroy(0) == OCR_OK, "Invalid cancel or destroy");
-    for (ocr_status code = OCR_OK; code <= OCR_CUDA_INITIALIZATION; ++code) {
+    for (ocr_status code = OCR_OK; code <= OCR_CUDA_NO_DEVICE; ++code) {
         require(*ocr_error_message(code) != '\0', "Missing error message");
     }
     std::puts("ABI self-test passed");
