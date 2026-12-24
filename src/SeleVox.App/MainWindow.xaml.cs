@@ -81,12 +81,46 @@ public partial class MainWindow : Window
         UpdateCredentialStatus();
         _ = RefreshOutputsAsync(settings.OutputDeviceIds ?? [Settings.DefaultOutput]);
         InitializeVirtualMicrophone(settings);
+        UpdateNavSummaries();
+    }
+    private void NavSection_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageSpeech is null || PageAi is null || PageOcr is null || PageAudio is null || PageAuto is null) return;
+        var active = sender == NavAi ? PageAi : sender == NavOcr ? PageOcr : sender == NavAudio ? PageAudio : sender == NavAuto ? PageAuto : PageSpeech;
+        foreach (var page in new[] { PageSpeech, PageAi, PageOcr, PageAudio, PageAuto })
+            page.Visibility = ReferenceEquals(page, active) ? Visibility.Visible : Visibility.Collapsed;
+        active.ScrollToTop();
+    }
+    private void UpdateNavSummaries()
+    {
+        if (NavSpeechSummary is null || savedSettings is null) return;
+        NavSpeechSummary.Text = savedSettings.Provider switch
+        {
+            TtsProvider.Azure => "Azure Speech",
+            TtsProvider.Edge => "Edge 在线语音",
+            TtsProvider.MiMo => "MiMo TTS",
+            TtsProvider.OpenAiCompatible => "OpenAI 兼容",
+            _ => "Windows 本地"
+        };
+        NavOcrSummary.Text = savedSettings.OcrEngine == OcrEngine.XiaomiCuda ? "Xiaomi-OCR-0" : "Tesseract";
+        NavAudioSummary.Text = savedSettings.VirtualMicrophoneEnabled ? "已启用虚拟麦" : "输出与虚拟麦";
+        NavAutoSummary.Text = (savedSettings.AutoSpeak, savedSettings.AutoAsk) switch
+        {
+            (true, true) => "Speak + Ask",
+            (true, false) => "Auto Speak 开",
+            (false, true) => "Auto Ask 开",
+            _ => "手动模式"
+        };
     }
     private void RefreshOcrCopyOptions() =>
         CopyOcrAiAnswer.Visibility = OcrActionChoice.SelectedIndex == (int)OcrCompletionAction.AskAi
             ? Visibility.Visible : Visibility.Collapsed;
 
-    public void SetNotice(string message) => Notice.Text = message;
+    public void SetNotice(string message)
+    {
+        Notice.Text = message;
+        if (NoticeBanner is not null) NoticeBanner.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
     public void SetStatus(Status status) { StatusText.Text = status.Message; if (status.State != ReadingState.Idle) virtualTest?.Cancel(); }
     public void SetAutomaticStatus(string message) => AutomaticStatus.Text = message;
     public void SetLlmAutoRead(bool enabled)
@@ -128,13 +162,14 @@ public partial class MainWindow : Window
         diagnosticsWindow?.Refresh();
         OcrLlmConsent.IsChecked = settings.AllowsOcrLlm;
         OcrActionStatus.Text = $"OCR 自动问 AI 会发送识别原文和 Prompt，可能收费。当前 LLM：{Settings.NormalizeServiceUrl(settings.LlmBaseUrl)} · {(settings.AllowsOcrLlm ? "OCR 已授权" : "OCR 未授权")}。" +
-            (settings.AllowsAutomaticProvider ? "自动朗读使用已保存 TTS 与输出设备。" : "自动朗读未获当前在线 TTS 授权；请在下方对应 Provider 的自动上传设置中授权。");
+            (settings.AllowsAutomaticProvider ? "自动朗读使用已保存 TTS 与输出设备。" : "自动朗读未获当前在线 TTS 授权；请在「语音与播放」对应 Provider 的自动上传设置中授权。");
         AutomaticLlm.IsChecked = settings.AllowsAutomaticLlm;
         AutomaticLlmStatus.Text = $"自动上传：{(settings.AllowsAutomaticLlm ? "已授权" : "未授权")} · {Settings.NormalizeServiceUrl(settings.LlmBaseUrl)}（可能产生费用）";
         AutomaticMiMo.IsChecked = settings.AllowAutomaticMiMo;
         AutomaticOpenAi.IsChecked = settings.AllowAutomaticOpenAi && settings.OpenAiAuthorizedBaseUrl == Settings.NormalizeServiceUrl(settings.OpenAiBaseUrl);
         Rules.ItemsSource = settings.Applications ?? [];
         UpdateProviderSaveHint();
+        UpdateNavSummaries();
     }
     protected override void OnClosing(CancelEventArgs e)
     {

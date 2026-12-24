@@ -58,7 +58,7 @@ public partial class MainWindow
     }
 
     private OcrGpuPolicy SelectedOcrGpuPolicy() =>
-        OcrGpuPolicyChoice.IsVisible && OcrGpuPolicyChoice.SelectedIndex >= 0
+        XiaomiModelsPanel.Visibility == Visibility.Visible && OcrGpuPolicyChoice.Visibility == Visibility.Visible && OcrGpuPolicyChoice.SelectedIndex >= 0
             ? (OcrGpuPolicy)OcrGpuPolicyChoice.SelectedIndex : savedSettings.OcrGpuPolicy;
 
     private void CancelGpuModeRefresh()
