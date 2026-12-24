@@ -105,6 +105,19 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="CardButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+            <Setter Property="Padding" Value="10,4"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="NavItemStyle" TargetType="RadioButton">
             <Setter Property="GroupName" Value="MainNav"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -244,11 +257,11 @@
                                     </Grid>
                                     <PasswordBox x:Name="AzureKey" Height="28"/>
                                     <WrapPanel Margin="0,8,0,0">
-                                        <Button Content="保存 / 更新 Key" Click="SaveKey_Click" Padding="10,4" Margin="0,0,8,4"/>
-                                        <Button Content="清除 Key" Click="ClearKey_Click" Padding="10,4" Margin="0,0,0,4"/>
+                                        <Button Content="保存 / 更新 Key" Click="SaveKey_Click" Style="{StaticResource CardButton}" Margin="0,0,8,4"/>
+                                        <Button Content="清除 Key" Click="ClearKey_Click" Style="{StaticResource CardButton}" Margin="0,0,0,4"/>
                                     </WrapPanel>
                                     <TextBlock x:Name="CredentialStatus" Style="{StaticResource HintText}" Margin="0,4,0,0"/>
-                                    <Button x:Name="QueryVoices" Content="查询此 Region 可用语音" Click="QueryVoices_Click" HorizontalAlignment="Left" Padding="10,4" Margin="0,10,0,6"/>
+                                    <Button x:Name="QueryVoices" Content="查询此 Region 可用语音" Click="QueryVoices_Click" Style="{StaticResource CardButton}" HorizontalAlignment="Left" Margin="0,10,0,6"/>
                                     <ComboBox x:Name="CloudVoice" DisplayMemberPath="Label" SelectedValuePath="Id" Height="32"/>
                                     <CheckBox x:Name="AutomaticCloud" Content="允许 Auto Speak 将白名单应用的选区发送到 Azure" Margin="0,10,0,0"/>
                                     <TextBlock Text="选择 Azure 后，手动朗读会发送选区到 Azure；自动发送需要单独开启上方开关。" Style="{StaticResource HintText}" Margin="0,6,0,0"/>
@@ -257,7 +270,7 @@
                                 <StackPanel x:Name="EdgePanel" Visibility="Collapsed">
                                     <Grid Margin="0,12,0,4">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <Button x:Name="QueryEdgeVoices" Content="查询 / 刷新 Edge 在线语音" Click="QueryEdgeVoices_Click" HorizontalAlignment="Left" Padding="10,4"/>
+                                        <Button x:Name="QueryEdgeVoices" Content="查询 / 刷新 Edge 在线语音" Click="QueryEdgeVoices_Click" Style="{StaticResource CardButton}" HorizontalAlignment="Left"/>
                                         <TextBlock Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"><Hyperlink x:Name="EdgeDiagnosticLink" Tag="Edge" Click="InlineDiagnostic_Click" Foreground="#193B56" TextDecorations="{x:Null}" ToolTip="检测已保存配置；实验性在线服务。">检测</Hyperlink></TextBlock>
                                     </Grid>
                                     <TextBlock Text="语言 / 地区筛选（例如 zh-CN、en-US；留空显示全部）" Style="{StaticResource FieldLabel}"/>
@@ -284,8 +297,8 @@
                                             <Hyperlink x:Name="MiMoApiKeyLink" NavigateUri="https://platform.xiaomimimo.com/console/api-keys" RequestNavigate="MiMoApiKey_RequestNavigate">获取 API Key</Hyperlink>
                                         </TextBlock>
                                         <WrapPanel>
-                                            <Button Content="保存 / 更新 Key" Tag="MiMo" Click="SaveHttpKey_Click" Padding="10,4" Margin="0,0,8,4"/>
-                                            <Button Content="清除 Key" Tag="MiMo" Click="ClearHttpKey_Click" Padding="10,4" Margin="0,0,0,4"/>
+                                            <Button Content="保存 / 更新 Key" Tag="MiMo" Click="SaveHttpKey_Click" Style="{StaticResource CardButton}" Margin="0,0,8,4"/>
+                                            <Button Content="清除 Key" Tag="MiMo" Click="ClearHttpKey_Click" Style="{StaticResource CardButton}" Margin="0,0,0,4"/>
                                         </WrapPanel>
                                     </DockPanel>
                                     <TextBlock x:Name="MiMoCredentialStatus" Style="{StaticResource HintText}" Margin="0,4,0,0"/>
@@ -299,7 +312,7 @@
                                     <ItemsControl x:Name="MiMoSelectedStyles">
                                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate><DataTemplate>
-                                            <Button Tag="{Binding}" Click="RemoveMiMoStyle_Click"
+                                            <Button Tag="{Binding}" Click="RemoveMiMoStyle_Click" Style="{StaticResource CardButton}"
                                                     ToolTip="点击或按空格移除此风格" Padding="8,4" Margin="0,0,6,6">
                                                 <TextBlock Text="{Binding StringFormat={}{0} ×}"/>
                                             </Button>
@@ -316,13 +329,13 @@
                                             </ScrollViewer>
                                             <TextBlock Text="自定义风格（如上海话、说书腔、新闻播报；每项最多 64 字符）" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,4"/>
                                             <DockPanel>
-                                                <Button DockPanel.Dock="Right" Content="添加" Click="AddMiMoStyle_Click" Padding="10,4" Margin="6,0,0,0"/>
+                                                <Button DockPanel.Dock="Right" Content="添加" Click="AddMiMoStyle_Click" Style="{StaticResource CardButton}" Margin="6,0,0,0"/>
                                                 <TextBox x:Name="MiMoCustomStyle" Height="28" KeyDown="MiMoCustomStyle_KeyDown"/>
                                             </DockPanel>
                                             <TextBlock x:Name="MiMoStyleError" Style="{StaticResource WarningText}" Margin="0,4,0,0"/>
                                         </StackPanel>
                                     </Expander>
-                                    <Button Content="清空整体风格" Click="ClearMiMoStyles_Click" HorizontalAlignment="Left" Padding="10,4" Margin="0,6,0,0"/>
+                                    <Button Content="清空整体风格" Click="ClearMiMoStyles_Click" Style="{StaticResource CardButton}" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                                     <TextBlock Text="可选自然语言风格说明（最多 1000 字符）" Style="{StaticResource FieldLabel}"/>
                                     <TextBox x:Name="MiMoStyle" AcceptsReturn="True" TextWrapping="Wrap" Height="65" MaxLength="1000"/>
                                     <TextBlock Text="自然语言说明独立发送，原样保留。可同时使用整体标签；矛盾风格可能影响效果。" Style="{StaticResource HintText}" Margin="0,4,0,0"/>
@@ -340,8 +353,8 @@
                                     </Grid>
                                     <PasswordBox x:Name="OpenAiKey" Height="28"/>
                                     <WrapPanel Margin="0,8,0,0">
-                                        <Button Content="保存 / 更新 Key" Tag="OpenAi" Click="SaveHttpKey_Click" Padding="10,4" Margin="0,0,8,4"/>
-                                        <Button Content="清除 Key" Tag="OpenAi" Click="ClearHttpKey_Click" Padding="10,4" Margin="0,0,0,4"/>
+                                        <Button Content="保存 / 更新 Key" Tag="OpenAi" Click="SaveHttpKey_Click" Style="{StaticResource CardButton}" Margin="0,0,8,4"/>
+                                        <Button Content="清除 Key" Tag="OpenAi" Click="ClearHttpKey_Click" Style="{StaticResource CardButton}" Margin="0,0,0,4"/>
                                     </WrapPanel>
                                     <TextBlock x:Name="OpenAiCredentialStatus" Style="{StaticResource HintText}" Margin="0,4,0,0"/>
                                     <TextBlock Text="Model" Style="{StaticResource FieldLabel}"/>
@@ -400,8 +413,8 @@
                                     </Grid>
                                     <PasswordBox x:Name="LlmKey" Height="28"/>
                                     <WrapPanel Margin="0,8,0,4">
-                                        <Button Content="保存 / 更新 LLM Key" Click="SaveLlmKey_Click" Padding="10,4" Margin="0,0,8,4"/>
-                                        <Button Content="清除 LLM Key" Click="ClearLlmKey_Click" Padding="10,4" Margin="0,0,0,4"/>
+                                        <Button Content="保存 / 更新 LLM Key" Click="SaveLlmKey_Click" Style="{StaticResource CardButton}" Margin="0,0,8,4"/>
+                                        <Button Content="清除 LLM Key" Click="ClearLlmKey_Click" Style="{StaticResource CardButton}" Margin="0,0,0,4"/>
                                     </WrapPanel>
                                     <TextBlock x:Name="LlmCredentialStatus" Style="{StaticResource HintText}"/>
 
@@ -410,9 +423,9 @@
                                     <ComboBox x:Name="PromptChoice" Height="30" SelectionChanged="PromptChoice_Changed" Margin="0,0,0,6"/>
                                     <TextBox x:Name="PromptName" Height="28" MaxLength="100" ToolTip="自定义预设名称"/>
                                     <WrapPanel Margin="0,8,0,6">
-                                        <Button Content="保存为自定义预设" Click="AddPrompt_Click" Padding="10,4" Margin="0,0,6,4"/>
-                                        <Button Content="修改所选自定义预设" Click="UpdatePrompt_Click" Padding="10,4" Margin="0,0,6,4"/>
-                                        <Button Content="删除所选自定义预设" Click="DeletePrompt_Click" Padding="10,4" Margin="0,0,0,4"/>
+                                        <Button Content="保存为自定义预设" Click="AddPrompt_Click" Style="{StaticResource CardButton}" Margin="0,0,6,4"/>
+                                        <Button Content="修改所选自定义预设" Click="UpdatePrompt_Click" Style="{StaticResource CardButton}" Margin="0,0,6,4"/>
+                                        <Button Content="删除所选自定义预设" Click="DeletePrompt_Click" Style="{StaticResource CardButton}" Margin="0,0,0,4"/>
                                     </WrapPanel>
                                     <TextBlock Text="预设与 Prompt 编辑后须点击底部保存设置才生效；内置预设始终保留。" Style="{StaticResource HintText}"/>
                                     <TextBlock Text="System Prompt（可完全编辑或清空；最多 8192 字符）" Style="{StaticResource FieldLabel}"/>
@@ -451,7 +464,7 @@
                         <Border Style="{StaticResource CardBorder}">
                             <StackPanel>
                                 <TextBlock Text="识别引擎与语言" Style="{StaticResource CardHeader}"/>
-                                <TextBlock Text="屏幕框选 OCR · Ctrl+Alt+O（本地识别，不自动复制）" Style="{StaticResource HintText}" Margin="0,0,0,8"/>
+                                <TextBlock Text="本地识别，默认不自动复制。" Style="{StaticResource HintText}" Margin="0,0,0,8"/>
                                 <TextBlock Text="OCR 引擎" Style="{StaticResource FieldLabelFirst}"/>
                                 <ComboBox x:Name="OcrEngineChoice" Height="32" Margin="0,0,0,10" SelectionChanged="OcrEngine_Changed">
                                     <ComboBoxItem Content="Tesseract（默认）"/>
@@ -461,12 +474,12 @@
                                     <TextBlock Text="请自行下载配套 GGUF。Xiaomi 自动识别图中文字，下方语言设置仅对 Tesseract 生效。" Style="{StaticResource HintText}" Margin="0,0,0,8"/>
                                     <TextBlock Text="语言模型 GGUF" Style="{StaticResource FieldLabelFirst}"/>
                                     <DockPanel Margin="0,2,0,8">
-                                        <Button DockPanel.Dock="Right" Content="浏览…" Click="BrowseOcrModel_Click" Padding="12,3" Margin="8,0,0,0" AutomationProperties.Name="浏览语言模型"/>
+                                        <Button DockPanel.Dock="Right" Content="浏览…" Click="BrowseOcrModel_Click" Style="{StaticResource CardButton}" Padding="12,3" Margin="8,0,0,0" AutomationProperties.Name="浏览语言模型"/>
                                         <TextBox x:Name="XiaomiModelPath" Height="28" TextChanged="OcrPath_Changed"/>
                                     </DockPanel>
                                     <TextBlock Text="视觉投影器 mmproj GGUF" Style="{StaticResource FieldLabelFirst}"/>
                                     <DockPanel Margin="0,2,0,8">
-                                        <Button DockPanel.Dock="Right" Content="浏览…" Click="BrowseOcrProjector_Click" Padding="12,3" Margin="8,0,0,0" AutomationProperties.Name="浏览视觉投影器"/>
+                                        <Button DockPanel.Dock="Right" Content="浏览…" Click="BrowseOcrProjector_Click" Style="{StaticResource CardButton}" Padding="12,3" Margin="8,0,0,0" AutomationProperties.Name="浏览视觉投影器"/>
                                         <TextBox x:Name="XiaomiProjectorPath" Height="28" TextChanged="OcrPath_Changed"/>
                                     </DockPanel>
                                     <TextBlock Text="CUDA 显卡自动管理" Style="{StaticResource FieldLabelFirst}"/>
@@ -477,7 +490,7 @@
                                         <ComboBoxItem Content="自动切换到标准模式"/>
                                         <ComboBoxItem Content="不切换"/>
                                     </ComboBox>
-                                    <Button x:Name="TestOcrModel" Content="测试模型" Click="TestOcrModel_Click" HorizontalAlignment="Left" Padding="12,4"/>
+                                    <Button x:Name="TestOcrModel" Content="测试模型" Click="TestOcrModel_Click" Style="{StaticResource CardButton}" Padding="12,4" HorizontalAlignment="Left"/>
                                     <TextBlock x:Name="OcrModelStatus" Style="{StaticResource HintText}" Margin="0,6,0,0"/>
                                 </StackPanel>
                                 <TextBlock Text="识别语言（Tesseract）" Style="{StaticResource FieldLabelFirst}"/>
@@ -517,7 +530,7 @@
                                 <TextBlock Text="音频输出 · 点击多选（无需按 Ctrl），选择后须保存" Style="{StaticResource FieldLabelFirst}"/>
                                 <ListBox x:Name="Outputs" SelectionMode="Multiple" Height="130" DisplayMemberPath="Label" SelectionChanged="Outputs_Changed"/>
                                 <TextBlock x:Name="OutputSaveHint" Text="设备选择保存后用于下一次朗读。" Style="{StaticResource WarningText}" Margin="0,6,0,0"/>
-                                <Button Content="刷新播放设备" Click="RefreshOutputs_Click" HorizontalAlignment="Left" Padding="10,4" Margin="0,8,0,0"/>
+                                <Button Content="刷新播放设备" Click="RefreshOutputs_Click" Style="{StaticResource CardButton}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
                                 <TextBlock Text="未选择时使用系统默认输出。部分设备不可用时跳过；全部不可用时回退默认输出并提示。" Style="{StaticResource HintText}" Margin="0,6,0,0"/>
                             </StackPanel>
                         </Border>
@@ -532,8 +545,8 @@
                                     <ComboBox x:Name="VirtualCapture" Height="30" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="VirtualPair_Changed"/>
                                     <TextBlock x:Name="VirtualMicStatus" Style="{StaticResource HintText}" Margin="0,8,0,0"/>
                                     <WrapPanel Margin="0,10,0,4">
-                                        <Button Content="重新扫描 / 自动检测" Click="VirtualScan_Click" Padding="10,4" Margin="0,0,8,4"/>
-                                        <Button x:Name="VirtualTestButton" Content="播放测试音并录音验证" Click="VirtualTest_Click" Padding="10,4" Margin="0,0,8,4"/>
+                                        <Button Content="重新扫描 / 自动检测" Click="VirtualScan_Click" Style="{StaticResource CardButton}" Margin="0,0,8,4"/>
+                                        <Button x:Name="VirtualTestButton" Content="播放测试音并录音验证" Click="VirtualTest_Click" Style="{StaticResource CardButton}" Margin="0,0,8,4"/>
                                     </WrapPanel>
                                     <TextBlock Text="支持 VB-CABLE 等虚拟音频设备。首次选定须通过 3 秒固定音频录音验证；不录制物理麦克风。共享虚拟麦克风可能同时接收其他应用声音。关闭或更换已启用路由并保存会停止当前朗读；关闭后普通朗读排除此虚拟端点，不卸载驱动或更改默认麦克风。CLI / MCP 显式设备选择独立覆盖。" Style="{StaticResource HintText}" Margin="0,4,0,0"/>
                                 </StackPanel>
@@ -572,8 +585,8 @@
                                     </DockPanel></DataTemplate></ListBox.ItemTemplate>
                                 </ListBox>
                                 <WrapPanel>
-                                    <Button x:Name="AddApplication" Content="切换后添加前台应用" Click="AddApplication_Click" Padding="10,5" Margin="0,0,8,4"/>
-                                    <Button Content="移除选中规则" Click="RemoveRule_Click" Padding="10,5" Margin="0,0,0,4"/>
+                                    <Button x:Name="AddApplication" Content="切换后添加前台应用" Click="AddApplication_Click" Style="{StaticResource CardButton}" Padding="10,5" Margin="0,0,8,4"/>
+                                    <Button Content="移除选中规则" Click="RemoveRule_Click" Style="{StaticResource CardButton}" Padding="10,5" Margin="0,0,0,4"/>
                                 </WrapPanel>
                                 <TextBlock x:Name="AutomaticStatus" Style="{StaticResource HintText}" Margin="0,8,0,0"/>
                             </StackPanel>

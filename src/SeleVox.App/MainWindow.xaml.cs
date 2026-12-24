@@ -162,7 +162,7 @@ public partial class MainWindow : Window
         diagnosticsWindow?.Refresh();
         OcrLlmConsent.IsChecked = settings.AllowsOcrLlm;
         OcrActionStatus.Text = $"OCR 自动问 AI 会发送识别原文和 Prompt，可能收费。当前 LLM：{Settings.NormalizeServiceUrl(settings.LlmBaseUrl)} · {(settings.AllowsOcrLlm ? "OCR 已授权" : "OCR 未授权")}。" +
-            (settings.AllowsAutomaticProvider ? "自动朗读使用已保存 TTS 与输出设备。" : "自动朗读未获当前在线 TTS 授权；请在下方对应 Provider 的自动上传设置中授权。");
+            (settings.AllowsAutomaticProvider ? "自动朗读使用已保存 TTS 与输出设备。" : "自动朗读未获当前在线 TTS 授权；请在「语音与播放」对应 Provider 的自动上传设置中授权。");
         AutomaticLlm.IsChecked = settings.AllowsAutomaticLlm;
         AutomaticLlmStatus.Text = $"自动上传：{(settings.AllowsAutomaticLlm ? "已授权" : "未授权")} · {Settings.NormalizeServiceUrl(settings.LlmBaseUrl)}（可能产生费用）";
         AutomaticMiMo.IsChecked = settings.AllowAutomaticMiMo;

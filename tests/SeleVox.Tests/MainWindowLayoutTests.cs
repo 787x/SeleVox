@@ -71,10 +71,17 @@ public sealed class MainWindowLayoutTests
             Assert.Equal(Visibility.Visible, noticeBanner.Visibility);
             Assert.Contains("设置已保存", ((TextBlock)window.FindName("Notice")).Text);
 
-            // Narrow width render check (500px minimum width).
+            // Narrow width render check (500px minimum width) and long CheckBox wrapping check.
             window.Width = 500;
             window.UpdateLayout();
             OcrDesktopTests.RenderIfRequested(window, "layout-narrow-500");
+
+            ((RadioButton)window.FindName("NavAi")).IsChecked = true;
+            window.UpdateLayout();
+            var pageAi = (ScrollViewer)window.FindName("PageAi");
+            var autoLlm = (CheckBox)window.FindName("AutomaticLlm");
+            Assert.True(autoLlm.ActualWidth <= pageAi.ViewportWidth, $"AutomaticLlm width {autoLlm.ActualWidth} exceeded viewport {pageAi.ViewportWidth}");
+            Assert.True(autoLlm.ActualHeight > 22, $"Expected AutomaticLlm CheckBox to wrap onto multiple lines at 500px width, actual height={autoLlm.ActualHeight}");
 
             window.SetNotice("");
             Assert.Equal(Visibility.Collapsed, noticeBanner.Visibility);
