@@ -145,7 +145,7 @@ Portable 需完整解压，可免装 .NET Runtime，但并非所有数据都存�
 
 ## 本地打包验证（不创建 Release）
 
-普通 Windows CI 始终使用 `v0.0.0-rc.1` 等**测试输入**核对版本注入、发布 ZIP、解压 CLI、资源与 SHA-256；这不是实际发布的 Tag。开发机可在 PowerShell 7.2+ 用**空输出目录**运行：
+完整 Windows CI 使用 `v0.0.0-rc.1` 等**测试输入**核对版本注入、发布 ZIP、解压 CLI、资源与 SHA-256；这不是实际发布的 Tag。开发机可在 PowerShell 7.2+ 用**空输出目录**运行：
 
 ```powershell
 ./scripts/Build-OcrCudaRelease.ps1
@@ -157,8 +157,14 @@ Portable 需完整解压，可免装 .NET Runtime，但并非所有数据都存�
 
 ## Xiaomi CUDA OCR 候选包
 
-CI 和 Release 构建从同一提交及锁定的 NVIDIA 归档生成 OcrCuda，通过原生 ABI 自检、Worker 协议握手、导出和依赖检查后才合并发布目录。`runtime.json` 记录 ABI 1、Worker 协议 1 及每个文件的 SHA-256，校验同时检查 Worker 的 x64 EXE 类型。CI 使用测试 DLL 验证崩溃隔离、取消和恢复。Setup 和 Portable 解包校验会运行实际发布的 Worker 握手。Setup 和 ZIP 共用该目录，排除 GGUF 和 mmproj。CI 在同一 Windows Job 验证候选包。Release 在完成打包和标准用户安装检查后上传资产。最终公开资产仍为 Setup、Portable ZIP 和 SHA256SUMS.txt。见 [PR36 验证记录](../verification/PR36-OcrCudaRelease.md)。
+### CUDA 编译缓存
 
-PR 自动运行和手动运行在全部检查通过后，都会在运行详情的 **Artifacts** 中提供 `SeleVox-candidate-<run ID>-<run attempt>`。其中包含 `v0.0.0-rc.1` 的 Setup、Portable ZIP 和 `SHA256SUMS.txt`，保留 7 天。普通 push CI 执行完整验证并跳过候选包上传。
+Windows CI 和 Release 按 Windows 2025 x64 托管镜像版本、原生源码（含 CMake）、Worker 测试源码、CUDA 归档清单及构建和缓存脚本精确匹配缓存。llama.cpp 提交、架构及编译选项由构建脚本锁定。仅 main 构建写入缓存，PR 和标签只读。未命中时从源码编译。命中后核对 5 个原生文件的 SHA-256，仍从锁定来源获取依赖和许可证，并为本次提交重新生成清单。缓存文件损坏会使构建失败，可在 Actions → Caches 删除对应的 `ocr-cuda-` 条目后重跑。无需提高仓库缓存上限。
+
+CI 和 Release 构建生成 OcrCuda，通过原生 ABI 自检、Worker 协议握手、导出和依赖检查后才合并发布目录。`runtime.json` 记录 ABI 2、Worker 协议 2 及每个文件的 SHA-256，校验同时检查 Worker 的 x64 EXE 类型。CI 使用测试 DLL 验证崩溃隔离、取消和恢复。Setup 和 Portable 解包校验会运行实际发布的 Worker 握手。Setup 和 ZIP 共用该目录，排除 GGUF 和 mmproj。CI 在同一 Windows Job 验证候选包。Release 在完成打包和标准用户安装检查后上传资产。最终公开资产仍为 Setup、Portable ZIP 和 SHA256SUMS.txt。见 [PR36 验证记录](../verification/PR36-OcrCudaRelease.md)。
+
+PR 按合并基点到分支头比较，main 推送按推送前后比较。仅根目录、`docs/` 或 `verification/` 中的 Markdown 变更只执行文档检查，不上传候选包。混合变更、随程序分发的声明、无法确定差异、手动运行和版本标签均执行完整验证。
+
+完整 Windows CI 通过后，在 **Artifacts** 提供 `SeleVox-<pr|main|manual>-<run ID>-<run attempt>`，包含测试版 Setup、Portable ZIP 和 `SHA256SUMS.txt`。PR 保留 7 天，main 和手动运行保留 30 天。
 
 要手动验收某个分支，在 GitHub 仓库打开 **Actions → Windows CI → Run workflow**，选择待验收分支，再点击 **Run workflow**。候选包通过 CI Artifact 提供，正式 Release 仍由版本 Tag 触发。

@@ -1,0 +1,28 @@
+name: Build and validate CUDA OCR
+description: Reuse native binaries from main and validate the runtime for this checkout
+runs:
+  using: composite
+  steps:
+    - id: inputs
+      shell: pwsh
+      env:
+        SOURCES: ${{ hashFiles('src/SeleVox.Ocr.Native/**', 'tests/SeleVox.Tests/OcrWorkerFixture.cpp', 'scripts/Build-OcrCudaRelease.ps1', 'scripts/OcrCudaArchives.json', 'scripts/Copy-OcrCudaCache.ps1', '.github/actions/ocr-cuda/action.yml') }}
+      run: |
+        # The hosted image version pins MSVC, Windows SDK, CMake and Ninja.
+        if (!$env:ImageVersion -or !$env:SOURCES) { throw 'Missing CUDA build fingerprint' }
+        "key=ocr-cuda-windows-2025-x64-$env:ImageVersion-$env:SOURCES" >> $env:GITHUB_OUTPUT
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: native
+      with:
+        path: artifacts/ocr-native-cache
+        key: ${{ steps.inputs.outputs.key }}
+    - shell: pwsh
+      env:
+        HIT: ${{ steps.native.outputs.cache-hit }}
+      run: |
+        ./scripts/Build-OcrCudaRelease.ps1 -CacheDirectory artifacts/ocr-native-cache -RestoreCache:($env:HIT -eq 'true')
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: steps.native.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      with:
+        path: artifacts/ocr-native-cache
+        key: ${{ steps.inputs.outputs.key }}

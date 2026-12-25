@@ -56,7 +56,7 @@ jobs:
       - name: Offline tests and counts
         run: ./scripts/Test-CI.ps1
       - name: Build pinned CUDA OCR runtime and verify ABI (no GPU required)
-        run: ./scripts/Build-OcrCudaRelease.ps1
+        uses: ./.github/actions/ocr-cuda
       - name: Test OCR Worker failure isolation and recovery
         run: ./scripts/Test-OcrWorkerIntegration.ps1 -FixtureDirectory artifacts/ocr-release/build/worker-fixture
       - name: Upload test reports

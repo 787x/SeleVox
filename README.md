@@ -246,7 +246,7 @@ pwsh ./scripts/Test-Publish.ps1 -PublishDirectory ./artifacts/win-x64
 
 链接检查也可运行 `npm run check:docs`，会汇总源文件位置、原始链接及缺失文件或章节。路径相对于源文档目录解析；目录导航及其章节使用 GitHub 展示的 README。外部 URL、非文件协议、代码块和行内代码中的示例不检查；不会自动修改文档。
 
-构建完成后，便携目录位于 `artifacts/win-x64/`。GitHub Actions 的 [Windows CI](https://github.com/787x/SeleVox/actions/workflows/ci.yml) 和 Release 构建阶段在 .NET 构建、打包前运行相同的文档链接检查；失败会阻止后续构建及发布。真实桌面交互、音频硬件、虚拟麦克风和收费云服务的验证仍需合适的 Windows 环境。
+构建完成后，便携目录位于 `artifacts/win-x64/`。GitHub Actions 的 [Windows CI](https://github.com/787x/SeleVox/actions/workflows/ci.yml) 和 Release 构建阶段在 .NET 构建、打包前运行相同的文档链接检查；失败会阻止后续构建及发布。PR 和 main 推送若只改动根目录或 `docs/`、`verification/` 下的 Markdown，只运行文档检查。手动 CI 与版本标签始终执行完整验证，原生 CUDA 编译可复用 [构建缓存](docs/Releases.md#cuda-编译缓存)。真实桌面交互、音频硬件、虚拟麦克风和收费云服务的验证仍需合适的 Windows 环境。
 
 ## 📚 文档与反馈
 
