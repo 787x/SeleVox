@@ -2,7 +2,9 @@
 [CmdletBinding()]
 param(
     [string]$WorkDirectory = (Join-Path $PSScriptRoot '../artifacts/ocr-release'),
-    [ValidateRange(1, 64)][int]$Jobs = 4
+    [ValidateRange(1, 64)][int]$Jobs = 4,
+    [string]$CacheDirectory,
+    [switch]$RestoreCache
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -69,14 +71,18 @@ git init --quiet $llamaSource
 git -C $llamaSource fetch --depth=1 https://github.com/ggml-org/llama.cpp.git $llama
 git -C $llamaSource checkout --quiet --detach FETCH_HEAD
 if ((git -C $llamaSource rev-parse HEAD) -ne $llama) { throw 'Unexpected llama.cpp commit' }
-$configuration = cmake -S $nativeSource -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-    "-DCMAKE_CUDA_ARCHITECTURES=$architectures" "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCUDAToolkit_ROOT=$toolkit" `
-    "-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=$llamaSource" '-DCMAKE_CUDA_FLAGS=-Xcompiler=/utf-8'
-$configuration | ForEach-Object { Write-Host $_ }
-if (!($configuration -match 'Using CMAKE_CUDA_ARCHITECTURES=86;89;120a CMAKE_CUDA_ARCHITECTURES_NATIVE=')) {
-    throw 'Unexpected effective GGML CUDA architectures'
+if ($RestoreCache) {
+    & (Join-Path $PSScriptRoot 'Copy-OcrCudaCache.ps1') -Build $build -Cache $CacheDirectory -Restore
+} else {
+    $configuration = cmake -S $nativeSource -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+        "-DCMAKE_CUDA_ARCHITECTURES=$architectures" "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCUDAToolkit_ROOT=$toolkit" `
+        "-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=$llamaSource" '-DCMAKE_CUDA_FLAGS=-Xcompiler=/utf-8'
+    $configuration | ForEach-Object { Write-Host $_ }
+    if (!($configuration -match 'Using CMAKE_CUDA_ARCHITECTURES=86;89;120a CMAKE_CUDA_ARCHITECTURES_NATIVE=')) {
+        throw 'Unexpected effective GGML CUDA architectures'
+    }
+    cmake --build $build --parallel $Jobs --target selevox_ocr_test selevox_ocr_worker_fixture
 }
-cmake --build $build --parallel $Jobs --target selevox_ocr_test selevox_ocr_worker_fixture
 Copy-Item -LiteralPath (Join-Path $llamaSource 'LICENSE') -Destination (Join-Path $stage 'llama.cpp-LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $repo 'docs/OcrCuda-NOTICE.txt') -Destination (Join-Path $stage 'NOTICE.txt')
 Copy-Item -LiteralPath (Join-Path $build 'bin/selevox_ocr.dll') -Destination $stage
@@ -128,3 +134,6 @@ $commit = git -C $repo rev-parse HEAD
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $stage 'runtime.json')
 & (Join-Path $PSScriptRoot 'Test-OcrCudaRelease.ps1') -Directory $stage -ExpectedCommit $commit
 Write-Host "Native build and validation elapsed: $($timer.Elapsed)"
+if ($CacheDirectory -and !$RestoreCache) {
+    & (Join-Path $PSScriptRoot 'Copy-OcrCudaCache.ps1') -Build $build -Cache $CacheDirectory
+}
